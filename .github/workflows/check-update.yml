@@ -21,10 +21,10 @@ jobs:
       MAX_RETRIES: 3
       RETRY_DELAY: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Zig
-        uses: mlugg/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
 
       - name: Download ScriptHookV download page
         run: |
@@ -164,7 +164,7 @@ jobs:
           echo "VERSION_FILE=$VERSION_FILE" >> $GITHUB_ENV
 
       - name: Create Pull Request if changes detected
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           title: "Update ScriptHookV versions"
           body: "This PR updates the ScriptHookV versions in `version.zig`."
@@ -180,10 +180,10 @@ jobs:
       MAX_RETRIES: 3
       RETRY_DELAY: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Zig
-        uses: mlugg/setup-zig@v2
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
 
       - name: Download ScriptHookRDR2 download page
         run: |
@@ -301,7 +301,7 @@ jobs:
           echo "VERSION_FILE=$VERSION_FILE" >> $GITHUB_ENV
 
       - name: Create Pull Request if changes detected
-        uses: peter-evans/create-pull-request@v7
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
         with:
           title: "Update ScriptHookRDR2 versions"
           body: "This PR updates the ScriptHookRDR2 versions in `version.zig`."
