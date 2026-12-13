@@ -47,7 +47,12 @@ jobs:
       - name: Extract ScriptHookV download link
         id: extract_link
         run: |
-          DOWNLOAD_LINK=$(grep -i -oP '<a href="(.+?)" target="_blank">Download</a>' download_page.html | grep -oP 'https.+zip')
+          HREF=$(grep -i -oP '<a href="\K[^"]+\.zip(?=" target="_blank">Download</a>)' download_page.html | head -n 1 || true)
+          case "$HREF" in
+            http://*|https://*) DOWNLOAD_LINK="$HREF" ;;
+            /*) DOWNLOAD_LINK="https://www.dev-c.com$HREF" ;;
+            *) DOWNLOAD_LINK="" ;;
+          esac
           echo "DOWNLOAD_LINK=$DOWNLOAD_LINK" >> $GITHUB_ENV
 
       - name: Download ScriptHookV
@@ -201,7 +206,12 @@ jobs:
       - name: Extract ScriptHookRDR2 download link
         id: extract_link
         run: |
-          DOWNLOAD_LINK="http://www.dev-c.com$(grep -i -oP '<a href="(.+?)" target="_blank">Download</a>' download_page.html | grep -oP '/.+zip')"
+          HREF=$(grep -i -oP '<a href="\K[^"]+\.zip(?=" target="_blank">Download</a>)' download_page.html | head -n 1 || true)
+          case "$HREF" in
+            http://*|https://*) DOWNLOAD_LINK="$HREF" ;;
+            /*) DOWNLOAD_LINK="https://www.dev-c.com$HREF" ;;
+            *) DOWNLOAD_LINK="" ;;
+          esac
           echo "DOWNLOAD_LINK=$DOWNLOAD_LINK" >> $GITHUB_ENV
 
       - name: Download ScriptHookRDR2
@@ -295,7 +305,7 @@ jobs:
         with:
           title: "Update ScriptHookRDR2 versions"
           body: "This PR updates the ScriptHookRDR2 versions in `version.zig`."
-          branch: "update-scripthookv-versions"
+          branch: "update-scripthookrdr2-versions"
           commit-message: "Update ScriptHookRDR2 versions in version.zig"
           delete-branch: true
           signoff: true
