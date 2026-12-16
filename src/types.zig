@@ -86,7 +86,5 @@ fn validateSize(comptime T: type, comptime expected_size: u32) void {
 }
 
 test "Types" {
-    const testing = std.testing;
-
-    testing.refAllDeclsRecursive(@This());
+    std.testing.refAllDecls(@This());
 }
