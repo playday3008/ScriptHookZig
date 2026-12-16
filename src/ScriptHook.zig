@@ -718,6 +718,79 @@ const PathError = error{
     PathTooLong,
 };
 
+/// Largest buffer, in UTF-16 code units, that `fillPathBuffer` tries:
+/// MAX_PATH * 2^7 = 33,280, above the 32,767-character Windows path limit.
+const MAX_PATH_BUFFER_LEN = windows.MAX_PATH << 7;
+
+/// Calls `fill` with a buffer of MAX_PATH code units, doubling it up to
+/// `MAX_PATH_BUFFER_LEN` until the result fits, and returns the result.
+fn fillPathBuffer(
+    allocator: std.mem.Allocator,
+    context: anytype,
+    /// Follows the Win32 path API convention: returns 0 on failure, the length without the terminator on success, and a value not less than the buffer length if the buffer was too small.
+    comptime fill: fn (@TypeOf(context), []u16) windows.DWORD,
+) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]u16 {
+    var buffer: []u16 = try allocator.alloc(u16, windows.MAX_PATH);
+    errdefer allocator.free(buffer);
+
+    while (true) {
+        const size = fill(context, buffer);
+        if (size == 0) {
+            return windows.unexpectedError(windows.GetLastError());
+        }
+        if (size < buffer.len) {
+            buffer = try allocator.realloc(buffer, size + 1); // +1 for sentinel
+            return buffer[0..size :0];
+        }
+        if (buffer.len >= MAX_PATH_BUFFER_LEN) {
+            return PathError.PathTooLong;
+        }
+        buffer = try allocator.realloc(buffer, buffer.len * 2);
+    }
+}
+
+/// Test double for a Win32 path function that yields a path of `len` code units.
+const FakePath = struct {
+    len: usize,
+    largest_buffer: usize = 0,
+
+    fn fill(self: *FakePath, buffer: []u16) windows.DWORD {
+        self.largest_buffer = @max(self.largest_buffer, buffer.len);
+        if (self.len >= buffer.len) return @intCast(buffer.len);
+        @memset(buffer[0..self.len], 'a');
+        buffer[self.len] = 0;
+        return @intCast(self.len);
+    }
+};
+
+test "fillPathBuffer returns a path that fits the first buffer" {
+    var fake: FakePath = .{ .len = 10 };
+    const path = try fillPathBuffer(std.testing.allocator, &fake, FakePath.fill);
+    defer std.testing.allocator.free(path);
+
+    try std.testing.expectEqual(@as(usize, 10), path.len);
+    try std.testing.expectEqual(@as(usize, windows.MAX_PATH), fake.largest_buffer);
+}
+
+test "fillPathBuffer tries the largest buffer" {
+    // Longest path that fits only the last, MAX_PATH_BUFFER_LEN buffer.
+    var fake: FakePath = .{ .len = MAX_PATH_BUFFER_LEN - 1 };
+    const path = try fillPathBuffer(std.testing.allocator, &fake, FakePath.fill);
+    defer std.testing.allocator.free(path);
+
+    try std.testing.expectEqual(MAX_PATH_BUFFER_LEN - 1, path.len);
+    try std.testing.expectEqual(@as(usize, MAX_PATH_BUFFER_LEN), fake.largest_buffer);
+}
+
+test "fillPathBuffer reports PathTooLong and frees the buffer once" {
+    var fake: FakePath = .{ .len = MAX_PATH_BUFFER_LEN };
+    try std.testing.expectError(
+        PathError.PathTooLong,
+        fillPathBuffer(std.testing.allocator, &fake, FakePath.fill),
+    );
+    try std.testing.expectEqual(@as(usize, MAX_PATH_BUFFER_LEN), fake.largest_buffer);
+}
+
 extern "kernel32" fn GetModuleFileNameW(
     hModule: ?windows.HMODULE,
     lpFilename: [*]u16,
@@ -728,35 +801,11 @@ fn getModuleFileNameW(
     allocator: std.mem.Allocator,
     module: ?windows.HMODULE,
 ) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]u16 {
-    const INITIAL_BUFFER_SIZE = windows.MAX_PATH;
-    const MAX_ITERATIONS = 7; // 260 (MAX_PATH) * 2^7 = 33,280 characters
-
-    var buffer_size: usize = INITIAL_BUFFER_SIZE;
-    var buffer: []u16 = try allocator.alloc(u16, buffer_size);
-    errdefer allocator.free(buffer);
-
-    for (1..MAX_ITERATIONS) |_| {
-        const size = GetModuleFileNameW(
-            module,
-            buffer.ptr,
-            @intCast(buffer.len),
-        );
-        if (size == 0) {
-            return windows.unexpectedError(windows.GetLastError());
+    return fillPathBuffer(allocator, module, struct {
+        fn fill(m: ?windows.HMODULE, buffer: []u16) windows.DWORD {
+            return GetModuleFileNameW(m, buffer.ptr, @intCast(buffer.len));
         }
-        if (size < buffer.len) {
-            buffer = try allocator.realloc(buffer, size + 1); // +1 for sentinel
-            return buffer[0..size :0];
-        } else {
-            buffer_size *= 2;
-        }
-
-        buffer = try allocator.realloc(buffer, buffer_size);
-    }
-
-    // Max Windows path length is 32,767 characters, we should not reach here
-    allocator.free(buffer);
-    return PathError.PathTooLong;
+    }.fill);
 }
 
 extern "kernel32" fn GetLongPathNameW(
@@ -769,35 +818,11 @@ fn getLongPathNameW(
     allocator: std.mem.Allocator,
     path: [*:0]const u16,
 ) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]u16 {
-    const INITIAL_BUFFER_SIZE = windows.MAX_PATH;
-    const MAX_ITERATIONS = 7; // 260 (MAX_PATH) * 2^7 = 33,280 characters
-
-    var buffer_size: usize = INITIAL_BUFFER_SIZE;
-    var buffer: []u16 = try allocator.alloc(u16, buffer_size);
-    errdefer allocator.free(buffer);
-
-    for (1..MAX_ITERATIONS) |_| {
-        const size = GetLongPathNameW(
-            path,
-            @ptrCast(buffer.ptr),
-            @intCast(buffer.len),
-        );
-        if (size == 0) {
-            return windows.unexpectedError(windows.GetLastError());
+    return fillPathBuffer(allocator, path, struct {
+        fn fill(p: [*:0]const u16, buffer: []u16) windows.DWORD {
+            return GetLongPathNameW(p, @ptrCast(buffer.ptr), @intCast(buffer.len));
         }
-        if (size < buffer.len) {
-            buffer = try allocator.realloc(buffer, size + 1); // +1 for sentinel
-            return buffer[0..size :0];
-        } else {
-            buffer_size *= 2;
-        }
-
-        buffer = try allocator.realloc(buffer, buffer_size);
-    }
-
-    // Max Windows path length is 32,767 characters, we should not reach here
-    allocator.free(buffer);
-    return PathError.PathTooLong;
+    }.fill);
 }
 
 fn getModulePathW(
