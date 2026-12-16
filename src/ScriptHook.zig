@@ -73,9 +73,7 @@ fn currentGame() Error!Game {
 
     const allocator = std.heap.page_allocator;
 
-    const module_filename = getModulePathZ(allocator, null) catch {
-        return Error.GetModuleFileNameFailed;
-    };
+    const module_filename = try getModulePathZ(allocator, null);
     defer allocator.free(module_filename);
 
     const module_name = std.fs.path.stem(module_filename);
@@ -686,17 +684,23 @@ fn getLongPathNameW(
 fn getModulePathW(
     allocator: std.mem.Allocator,
     module: ?windows.HMODULE,
-) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]const u16 {
-    const full_path_wtf16 = try getModuleFileNameW(
+) Error![:0]const u16 {
+    const full_path_wtf16 = getModuleFileNameW(
         allocator,
         module,
-    );
+    ) catch |e| switch (e) {
+        error.OutOfMemory => return Error.OutOfMemory,
+        else => return Error.GetModuleFileNameFailed,
+    };
     defer allocator.free(full_path_wtf16);
 
-    const resolved_path_wtf16 = try getLongPathNameW(
+    const resolved_path_wtf16 = getLongPathNameW(
         allocator,
         full_path_wtf16,
-    );
+    ) catch |e| switch (e) {
+        error.OutOfMemory => return Error.OutOfMemory,
+        else => return Error.GetLongPathNameFailed,
+    };
 
     return resolved_path_wtf16;
 }
@@ -704,7 +708,7 @@ fn getModulePathW(
 fn getModulePathZ(
     allocator: std.mem.Allocator,
     module: ?windows.HMODULE,
-) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]const u8 {
+) Error![:0]const u8 {
     const full_path_wtf16 = try getModulePathW(
         allocator,
         module,
