@@ -31,6 +31,8 @@ pub const Error = error{
     FunctionResolutionFailed,
     /// Memory allocation failed.
     OutOfMemory,
+    /// Neither the `getGameVersionInfo` export nor the game executable's version resource gave a version.
+    GameVersionInfoUnavailable,
 };
 
 const Game = enum {
@@ -582,6 +584,89 @@ pub fn getGameVersionRDR2() (Error || GameVersionError)!GameVersionRDR2 {
     return @enumFromInt(try getGameVersion());
 }
 
+/// Game executable version, laid out like ScriptHookV's `GameVersionInfo`.
+pub const GameVersionInfo = extern struct {
+    major: u16,
+    minor: u16,
+    build: u16,
+    revision: u16,
+
+    /// Prints `major.minor.build.revision`. Use with the `{f}` format specifier.
+    pub fn format(self: GameVersionInfo, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("{d}.{d}.{d}.{d}", .{ self.major, self.minor, self.build, self.revision });
+    }
+};
+
+/// Gets the game executable's file version.
+///
+/// On GTA V this uses ScriptHookV's `getGameVersionInfo` export, which exists since
+/// ScriptHookV 1.0.3337.0 and parses the game executable's FileVersion.
+/// Older ScriptHookV builds and RDR2 fall back to reading the executable's version resource.
+/// ScriptHookRDR2 does not export `getGameVersionInfo`.
+///
+/// Returns `Error.GameVersionInfoUnavailable` if neither source gave a version.
+pub fn getGameVersionInfo() Error!GameVersionInfo {
+    const from_export: ?GameVersionInfo = switch (try currentGame()) {
+        .GTAV => if (resolve(
+            *const fn () callconv(.c) GameVersionInfo,
+            "?getGameVersionInfo@@YA?AUGameVersionInfo@@XZ",
+        )) |func| func() else |err| switch (err) {
+            Error.FunctionResolutionFailed => null,
+            else => |e| return e,
+        },
+        .RDR2 => null,
+    };
+
+    return chooseVersion(from_export, readModuleVersion(null)) orelse
+        Error.GameVersionInfoUnavailable;
+}
+
+/// Returns whether natives can be called from the current thread.
+///
+/// Exported since ScriptHookV 1.0.3337.0; older builds return `Error.FunctionResolutionFailed`.
+/// ScriptHookV's `nativeCall` does no thread check itself.
+///
+/// GTAV specific, ScriptHookRDR2 does not export it.
+pub fn nativeCanExecuteInThisContext() Error!bool {
+    const func = try resolve(
+        *const fn () callconv(.c) bool,
+        "?nativeCanExecuteInThisContext@@YA_NXZ",
+    );
+
+    return func();
+}
+
+/// Returns whether scripts were launched by a reload.
+///
+/// True after a dev-mode (ScriptHookV.dev) Ctrl+R reload.
+/// Exported since ScriptHookV 1.0.3407.0; older builds return `Error.FunctionResolutionFailed`.
+///
+/// GTAV specific, ScriptHookRDR2 does not export it.
+pub fn scriptsAreLaunchedUsingReloading() Error!bool {
+    const func = try resolve(
+        *const fn () callconv(.c) bool,
+        "?scriptsAreLaunchedUsingReloading@@YA_NXZ",
+    );
+
+    return func();
+}
+
+fn isZeroVersion(v: GameVersionInfo) bool {
+    return v.major == 0 and v.minor == 0 and v.build == 0 and v.revision == 0;
+}
+
+/// Returns the first of the two versions that is present and not all zeros, or null if neither is.
+fn chooseVersion(
+    /// Version from the `getGameVersionInfo` export. ScriptHookV returns zeros when its FileVersion parse failed.
+    from_export: ?GameVersionInfo,
+    /// Version from the executable's version resource, used if `from_export` is missing or all zeros.
+    from_resource: ?GameVersionInfo,
+) ?GameVersionInfo {
+    if (from_export) |v| if (!isZeroVersion(v)) return v;
+    if (from_resource) |v| if (!isZeroVersion(v)) return v;
+    return null;
+}
+
 test "ScriptHook" {
     std.testing.refAllDecls(@This());
 }
@@ -591,6 +676,40 @@ test "symbolCache gives each symbol its own slot" {
     symbolCache("?a@@YAXXZ").store(&x, .release);
     try std.testing.expectEqual(@as(?*anyopaque, &x), symbolCache("?a@@YAXXZ").load(.acquire));
     try std.testing.expectEqual(@as(?*anyopaque, null), symbolCache("?b@@YAXXZ").load(.acquire));
+}
+
+test "GameVersionInfo format" {
+    var buf: [32]u8 = undefined;
+    const v: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 3889, .revision = 0 };
+    try std.testing.expectEqualStrings("1.0.3889.0", try std.fmt.bufPrint(&buf, "{f}", .{v}));
+}
+
+test "chooseVersion prefers a non-zero export, then the resource" {
+    const a: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 3889, .revision = 0 };
+    const b: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 1158, .revision = 13 };
+    const zero: GameVersionInfo = .{ .major = 0, .minor = 0, .build = 0, .revision = 0 };
+    try std.testing.expectEqual(@as(?GameVersionInfo, a), chooseVersion(a, b));
+    try std.testing.expectEqual(@as(?GameVersionInfo, b), chooseVersion(null, b));
+    try std.testing.expectEqual(@as(?GameVersionInfo, b), chooseVersion(zero, b));
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), chooseVersion(zero, null));
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), chooseVersion(null, zero));
+}
+
+test "parseVersionResource reads VS_FIXEDFILEINFO" {
+    var bytes = [_]u8{0} ** 92;
+    std.mem.writeInt(u32, bytes[40..44], 0xFEEF04BD, .little);
+    std.mem.writeInt(u32, bytes[48..52], 0x00010000, .little); // 1.0
+    std.mem.writeInt(u32, bytes[52..56], 0x0F310000, .little); // 3889.0
+    try std.testing.expectEqual(@as(?GameVersionInfo, .{ .major = 1, .minor = 0, .build = 3889, .revision = 0 }), parseVersionResource(&bytes));
+    bytes[40] = 0;
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), parseVersionResource(&bytes));
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), parseVersionResource(bytes[0..50]));
+}
+
+test "readModuleVersion on a module without a version resource" {
+    // Zig test executables carry no VERSIONINFO resource. If this assumption is wrong,
+    // assert a non-null result instead and note it in the commit body.
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), readModuleVersion(null));
 }
 
 /// Errors that can occur during path resolution.
@@ -721,4 +840,73 @@ fn getModulePathZ(
     );
 
     return full_path;
+}
+
+const HRSRC = *opaque {};
+const HGLOBAL = *opaque {};
+
+/// A resource name or type: an `LPCWSTR` that may hold a `MAKEINTRESOURCE` integer ID.
+/// `[*:0]const u16` would demand 2-byte alignment, which odd IDs such as 1 do not have.
+const ResourceId = *const anyopaque;
+
+fn makeIntResource(comptime id: u16) ResourceId {
+    return @ptrFromInt(id);
+}
+
+const RT_VERSION = makeIntResource(16);
+
+extern "kernel32" fn FindResourceW(
+    hModule: ?windows.HMODULE,
+    lpName: ResourceId,
+    lpType: ResourceId,
+) callconv(.winapi) ?HRSRC;
+
+extern "kernel32" fn LoadResource(
+    hModule: ?windows.HMODULE,
+    hResInfo: HRSRC,
+) callconv(.winapi) ?HGLOBAL;
+
+extern "kernel32" fn LockResource(
+    hResData: HGLOBAL,
+) callconv(.winapi) ?*anyopaque;
+
+extern "kernel32" fn SizeofResource(
+    hModule: ?windows.HMODULE,
+    hResInfo: HRSRC,
+) callconv(.winapi) windows.DWORD;
+
+/// Reads the file version from a module's `VS_VERSION_INFO` resource (ID 1).
+fn readModuleVersion(
+    /// Module to read; `null` is the process executable.
+    module: ?windows.HMODULE,
+) ?GameVersionInfo {
+    const info = FindResourceW(module, makeIntResource(1), RT_VERSION) orelse return null;
+    const size = SizeofResource(module, info);
+    const data = LockResource(LoadResource(module, info) orelse return null) orelse return null;
+    const bytes: [*]const u8 = @ptrCast(data);
+    return parseVersionResource(bytes[0..size]);
+}
+
+/// Extracts the FileVersion from a raw `VS_VERSION_INFO` resource.
+fn parseVersionResource(
+    /// Raw `VS_VERSION_INFO` resource data.
+    bytes: []const u8,
+) ?GameVersionInfo {
+    // 6-byte header plus "VS_VERSION_INFO\0" as UTF-16 is 38 bytes,
+    // and VS_FIXEDFILEINFO follows aligned to 4.
+    const fixed_offset = 40;
+    const fixed_size = 52; // sizeof(VS_FIXEDFILEINFO)
+    if (bytes.len < fixed_offset + fixed_size) return null;
+    const fixed = bytes[fixed_offset..][0..fixed_size];
+
+    if (std.mem.readInt(u32, fixed[0..4], .little) != 0xFEEF04BD) return null;
+    const ms = std.mem.readInt(u32, fixed[8..12], .little);
+    const ls = std.mem.readInt(u32, fixed[12..16], .little);
+
+    return .{
+        .major = @truncate(ms >> 16),
+        .minor = @truncate(ms),
+        .build = @truncate(ls >> 16),
+        .revision = @truncate(ls),
+    };
 }
