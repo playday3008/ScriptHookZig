@@ -13,9 +13,9 @@
 //!   (this matches ScriptHook's requirement that natives be called from the script thread)
 
 const std = @import("std");
-const windows = std.os.windows;
 
 const Types = @import("types.zig");
+const win32 = @import("win32.zig");
 
 /// Errors that can occur during ScriptHook operations.
 pub const Error = error{
@@ -46,19 +46,6 @@ fn libraryName(game: Game) [*:0]const u16 {
         .RDR2 => std.unicode.utf8ToUtf16LeStringLiteral("ScriptHookRDR2.dll"),
     };
 }
-
-extern "kernel32" fn GetModuleHandleW(
-    lpModuleName: ?[*:0]const u16,
-) callconv(.winapi) ?windows.HMODULE;
-
-extern "kernel32" fn LoadLibraryW(
-    lpLibFileName: [*:0]const u16,
-) callconv(.winapi) ?windows.HMODULE;
-
-extern "kernel32" fn GetProcAddress(
-    hModule: windows.HMODULE,
-    lpProcName: [*:0]const u8,
-) callconv(.winapi) ?windows.FARPROC;
 
 /// Cached result of `currentGame()`. `std.atomic.Value` cannot hold `?Game`,
 /// so `.unknown` stands in for "not detected yet".
@@ -93,17 +80,17 @@ fn currentGame() Error!Game {
     }
 }
 
-var script_hook_module: std.atomic.Value(?windows.HMODULE) = .init(null);
+var script_hook_module: std.atomic.Value(?win32.HMODULE) = .init(null);
 
 /// Returns the ScriptHook DLL handle, loading the DLL only if it is not already mapped.
 /// `scriptRegister()` is called from `DllMain`, where `LoadLibraryW` must be avoided,
 /// so the already-loaded module is looked up first.
-fn scriptHookModule() Error!windows.HMODULE {
+fn scriptHookModule() Error!win32.HMODULE {
     if (script_hook_module.load(.acquire)) |module| return module;
 
     const name = libraryName(try currentGame());
-    const module = GetModuleHandleW(name) orelse
-        LoadLibraryW(name) orelse
+    const module = win32.GetModuleHandleW(name) orelse
+        win32.LoadLibraryW(name) orelse
         return Error.DllLoadFailed;
 
     script_hook_module.store(module, .release);
@@ -125,7 +112,7 @@ fn resolve(comptime T: type, comptime name: [:0]const u8) Error!T {
     const cache = symbolCache(name);
     if (cache.load(.acquire)) |func| return @ptrCast(func);
 
-    const func = GetProcAddress(try scriptHookModule(), name) orelse
+    const func = win32.GetProcAddress(try scriptHookModule(), name) orelse
         return Error.FunctionResolutionFailed;
 
     cache.store(@ptrCast(func), .release);
@@ -271,19 +258,19 @@ pub fn presentCallbackUnregister(
 /// Keyboard handler callback function type.
 pub const KeyboardHandler = ?*const fn (
     /// [MSDN: Virtual-Key Codes](https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes)
-    key: windows.DWORD,
+    key: win32.DWORD,
     /// [MSDN: Repeat Count](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#repeat-count)
-    repeats: windows.WORD,
+    repeats: win32.WORD,
     /// [MSDN: Scan Codes](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#scan-codes)
-    scanCode: windows.BYTE,
+    scanCode: win32.BYTE,
     /// [MSDN: Extended-Key Flag](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#extended-key-flag)
-    isExtended: windows.BOOL,
+    isExtended: win32.BOOL,
     /// [MSDN: Context Code](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#context-code)
-    isWithAlt: windows.BOOL,
+    isWithAlt: win32.BOOL,
     /// [MSDN: Previous Key-State Flag](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#previous-key-state-flag)
-    wasDownBefore: windows.BOOL,
+    wasDownBefore: win32.BOOL,
     /// [MSDN: Transition-State Flag](https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input#transition-state-flag)
-    isUpNow: windows.BOOL,
+    isUpNow: win32.BOOL,
 ) callconv(.c) void;
 
 /// Register keyboard handler\
@@ -319,10 +306,10 @@ pub fn keyboardHandlerUnregister(
 /// Stops the current script execution for a specified amount of time.
 pub fn scriptWait(
     /// The time in milliseconds to wait.
-    time: windows.DWORD,
+    time: win32.DWORD,
 ) Error!void {
     const func = try resolve(
-        *const fn (windows.DWORD) callconv(.c) void,
+        *const fn (win32.DWORD) callconv(.c) void,
         "?scriptWait@@YAXK@Z",
     );
 
@@ -337,12 +324,12 @@ pub const ScriptMainCallback = ?*const fn () callconv(.c) void;
 /// Should be called on DLL attach.
 pub fn scriptRegister(
     /// This module handle.
-    module: windows.HMODULE,
+    module: win32.HMODULE,
     /// Pointer to the main script function, which is called when the script is started.
     script_main: ScriptMainCallback,
 ) Error!void {
     const func = try resolve(
-        *const fn (windows.HMODULE, ScriptMainCallback) callconv(.c) void,
+        *const fn (win32.HMODULE, ScriptMainCallback) callconv(.c) void,
         "?scriptRegister@@YAXPEAUHINSTANCE__@@P6AXXZ@Z",
     );
 
@@ -353,12 +340,12 @@ pub fn scriptRegister(
 /// Should be called after `scriptRegister()` if you want to register an additional thread.
 pub fn scriptRegisterAdditionalThread(
     /// This module handle.
-    module: windows.HMODULE,
+    module: win32.HMODULE,
     /// Pointer to the main script function, which is called when the script is started.
     script_main: ScriptMainCallback,
 ) Error!void {
     const func = try resolve(
-        *const fn (windows.HMODULE, ScriptMainCallback) callconv(.c) void,
+        *const fn (win32.HMODULE, ScriptMainCallback) callconv(.c) void,
         "?scriptRegisterAdditionalThread@@YAXPEAUHINSTANCE__@@P6AXXZ@Z",
     );
 
@@ -368,10 +355,10 @@ pub fn scriptRegisterAdditionalThread(
 /// Unregisters a script module from ScriptHook.\
 /// Should be called on DLL detach.
 pub fn scriptUnregister(
-    module: windows.HMODULE,
+    module: win32.HMODULE,
 ) Error!void {
     const func = try resolve(
-        *const fn (windows.HMODULE) callconv(.c) void,
+        *const fn (win32.HMODULE) callconv(.c) void,
         "?scriptUnregister@@YAXPEAUHINSTANCE__@@@Z",
     );
 
@@ -419,7 +406,7 @@ pub fn nativeCall() Error!*u64 {
 /// Alias for `scriptWait` function.
 pub fn wait(
     /// The time in milliseconds to wait.
-    time: windows.DWORD,
+    time: win32.DWORD,
 ) Error!void {
     try scriptWait(time);
 }
@@ -529,9 +516,9 @@ pub fn worldGetAllPickups(
 pub fn getScriptHandleBaseAddress(
     /// The script handle to query.
     handle: c_int,
-) Error![*c]windows.BYTE {
+) Error![*c]win32.BYTE {
     const func = try resolve(
-        *const fn (c_int) callconv(.c) [*c]windows.BYTE,
+        *const fn (c_int) callconv(.c) [*c]win32.BYTE,
         "?getScriptHandleBaseAddress@@YAPEAEH@Z",
     );
 
@@ -720,7 +707,7 @@ const PathError = error{
 
 /// Largest buffer, in UTF-16 code units, that `fillPathBuffer` tries:
 /// MAX_PATH * 2^7 = 33,280, above the 32,767-character Windows path limit.
-const MAX_PATH_BUFFER_LEN = windows.MAX_PATH << 7;
+const MAX_PATH_BUFFER_LEN = win32.MAX_PATH << 7;
 
 /// Calls `fill` with a buffer of MAX_PATH code units, doubling it up to
 /// `MAX_PATH_BUFFER_LEN` until the result fits, and returns the result.
@@ -728,15 +715,15 @@ fn fillPathBuffer(
     allocator: std.mem.Allocator,
     context: anytype,
     /// Follows the Win32 path API convention: returns 0 on failure, the length without the terminator on success, and a value not less than the buffer length if the buffer was too small.
-    comptime fill: fn (@TypeOf(context), []u16) windows.DWORD,
+    comptime fill: fn (@TypeOf(context), []u16) win32.DWORD,
 ) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]u16 {
-    var buffer: []u16 = try allocator.alloc(u16, windows.MAX_PATH);
+    var buffer: []u16 = try allocator.alloc(u16, win32.MAX_PATH);
     errdefer allocator.free(buffer);
 
     while (true) {
         const size = fill(context, buffer);
         if (size == 0) {
-            return windows.unexpectedError(windows.GetLastError());
+            return win32.unexpectedError(win32.GetLastError());
         }
         if (size < buffer.len) {
             buffer = try allocator.realloc(buffer, size + 1); // +1 for sentinel
@@ -754,7 +741,7 @@ const FakePath = struct {
     len: usize,
     largest_buffer: usize = 0,
 
-    fn fill(self: *FakePath, buffer: []u16) windows.DWORD {
+    fn fill(self: *FakePath, buffer: []u16) win32.DWORD {
         self.largest_buffer = @max(self.largest_buffer, buffer.len);
         if (self.len >= buffer.len) return @intCast(buffer.len);
         @memset(buffer[0..self.len], 'a');
@@ -769,7 +756,7 @@ test "fillPathBuffer returns a path that fits the first buffer" {
     defer std.testing.allocator.free(path);
 
     try std.testing.expectEqual(@as(usize, 10), path.len);
-    try std.testing.expectEqual(@as(usize, windows.MAX_PATH), fake.largest_buffer);
+    try std.testing.expectEqual(@as(usize, win32.MAX_PATH), fake.largest_buffer);
 }
 
 test "fillPathBuffer tries the largest buffer" {
@@ -791,43 +778,31 @@ test "fillPathBuffer reports PathTooLong and frees the buffer once" {
     try std.testing.expectEqual(@as(usize, MAX_PATH_BUFFER_LEN), fake.largest_buffer);
 }
 
-extern "kernel32" fn GetModuleFileNameW(
-    hModule: ?windows.HMODULE,
-    lpFilename: [*]u16,
-    nSize: windows.DWORD,
-) callconv(.winapi) windows.DWORD;
-
 fn getModuleFileNameW(
     allocator: std.mem.Allocator,
-    module: ?windows.HMODULE,
+    module: ?win32.HMODULE,
 ) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]u16 {
     return fillPathBuffer(allocator, module, struct {
-        fn fill(m: ?windows.HMODULE, buffer: []u16) windows.DWORD {
-            return GetModuleFileNameW(m, buffer.ptr, @intCast(buffer.len));
+        fn fill(m: ?win32.HMODULE, buffer: []u16) win32.DWORD {
+            return win32.GetModuleFileNameW(m, @ptrCast(buffer.ptr), @intCast(buffer.len));
         }
     }.fill);
 }
-
-extern "kernel32" fn GetLongPathNameW(
-    lpszShortPath: ?windows.LPCWSTR,
-    lpszLongPath: ?windows.LPWSTR,
-    cchBuffer: windows.DWORD,
-) callconv(.winapi) windows.DWORD;
 
 fn getLongPathNameW(
     allocator: std.mem.Allocator,
     path: [*:0]const u16,
 ) (std.mem.Allocator.Error || std.posix.UnexpectedError || PathError)![:0]u16 {
     return fillPathBuffer(allocator, path, struct {
-        fn fill(p: [*:0]const u16, buffer: []u16) windows.DWORD {
-            return GetLongPathNameW(p, @ptrCast(buffer.ptr), @intCast(buffer.len));
+        fn fill(p: [*:0]const u16, buffer: []u16) win32.DWORD {
+            return win32.GetLongPathNameW(p, @ptrCast(buffer.ptr), @intCast(buffer.len));
         }
     }.fill);
 }
 
 fn getModulePathW(
     allocator: std.mem.Allocator,
-    module: ?windows.HMODULE,
+    module: ?win32.HMODULE,
 ) Error![:0]const u16 {
     const full_path_wtf16 = getModuleFileNameW(
         allocator,
@@ -851,7 +826,7 @@ fn getModulePathW(
 
 fn getModulePathZ(
     allocator: std.mem.Allocator,
-    module: ?windows.HMODULE,
+    module: ?win32.HMODULE,
 ) Error![:0]const u8 {
     const full_path_wtf16 = try getModulePathW(
         allocator,
@@ -867,47 +842,14 @@ fn getModulePathZ(
     return full_path;
 }
 
-const HRSRC = *opaque {};
-const HGLOBAL = *opaque {};
-
-/// A resource name or type: an `LPCWSTR` that may hold a `MAKEINTRESOURCE` integer ID.
-/// `[*:0]const u16` would demand 2-byte alignment, which odd IDs such as 1 do not have.
-const ResourceId = *const anyopaque;
-
-fn makeIntResource(comptime id: u16) ResourceId {
-    return @ptrFromInt(id);
-}
-
-const RT_VERSION = makeIntResource(16);
-
-extern "kernel32" fn FindResourceW(
-    hModule: ?windows.HMODULE,
-    lpName: ResourceId,
-    lpType: ResourceId,
-) callconv(.winapi) ?HRSRC;
-
-extern "kernel32" fn LoadResource(
-    hModule: ?windows.HMODULE,
-    hResInfo: HRSRC,
-) callconv(.winapi) ?HGLOBAL;
-
-extern "kernel32" fn LockResource(
-    hResData: HGLOBAL,
-) callconv(.winapi) ?*anyopaque;
-
-extern "kernel32" fn SizeofResource(
-    hModule: ?windows.HMODULE,
-    hResInfo: HRSRC,
-) callconv(.winapi) windows.DWORD;
-
 /// Reads the file version from a module's `VS_VERSION_INFO` resource (ID 1).
 fn readModuleVersion(
     /// Module to read; `null` is the process executable.
-    module: ?windows.HMODULE,
+    module: ?win32.HMODULE,
 ) ?GameVersionInfo {
-    const info = FindResourceW(module, makeIntResource(1), RT_VERSION) orelse return null;
-    const size = SizeofResource(module, info);
-    const data = LockResource(LoadResource(module, info) orelse return null) orelse return null;
+    const info = win32.FindResourceW(module, win32.makeIntResourceW(win32.VS_VERSION_INFO), win32.RT_VERSION) orelse return null;
+    const size = win32.SizeofResource(module, info);
+    const data = win32.LockResource(win32.LoadResource(module, info) orelse return null) orelse return null;
     const bytes: [*]const u8 = @ptrCast(data);
     return parseVersionResource(bytes[0..size]);
 }

@@ -1,12 +1,12 @@
 //! Types used by ScriptHook
 
 const std = @import("std");
-const w = std.os.windows;
+const win32 = @import("win32.zig");
 
-pub const Void = w.DWORD;
-pub const Any = w.DWORD;
-pub const uint = w.DWORD;
-pub const Hash = w.DWORD;
+pub const Void = win32.DWORD;
+pub const Any = win32.DWORD;
+pub const uint = win32.DWORD;
+pub const Hash = win32.DWORD;
 
 pub const Blip = c_int;
 pub const Cam = c_int;
