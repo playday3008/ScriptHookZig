@@ -320,7 +320,5 @@ test atStringHashWithSalt {
 }
 
 test "joaat" {
-    const testing = std.testing;
-
-    testing.refAllDeclsRecursive(@This());
+    std.testing.refAllDecls(@This());
 }

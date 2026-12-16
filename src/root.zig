@@ -42,14 +42,13 @@
 //! - Alexander Blade's [ScriptHookV](http://www.dev-c.com/gtav/scripthookv/)
 //! - Alexander Blade's [ScriptHookRDR2](http://www.dev-c.com/gtav/scripthookrdr2/)
 
+const std = @import("std");
+
 pub const Types = @import("types.zig");
 pub const Invoker = @import("invoker.zig");
 pub const Joaat = @import("joaat.zig");
 pub const Hook = @import("ScriptHook.zig");
 
 test "root" {
-    const std = @import("std");
-    const testing = std.testing;
-
-    testing.refAllDeclsRecursive(@This());
+    std.testing.refAllDecls(@This());
 }

@@ -55,7 +55,5 @@ pub inline fn invoke(
 }
 
 test "invoker" {
-    const testing = std.testing;
-
-    testing.refAllDeclsRecursive(@This());
+    std.testing.refAllDecls(@This());
 }

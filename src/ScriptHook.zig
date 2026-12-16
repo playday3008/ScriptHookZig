@@ -8,7 +8,7 @@
 //! ## Thread Safety
 //!
 //! These bindings follow ScriptHook's threading model:
-//! - Initialization is thread-safe (uses `std.once`)
+//! - Initialization is thread-safe (game detection, DLL handle and resolved functions are cached atomically)
 //! - After initialization, functions should be called from the script thread only
 //!   (this matches ScriptHook's requirement that natives be called from the script thread)
 
@@ -38,31 +38,43 @@ const Game = enum {
     RDR2,
 };
 
-inline fn getLibraryName(kind: Game) [:0]const u8 {
-    return switch (kind) {
-        .GTAV => "ScriptHookV.dll",
-        .RDR2 => "ScriptHookRDR2.dll",
+fn libraryName(game: Game) [*:0]const u16 {
+    return switch (game) {
+        .GTAV => std.unicode.utf8ToUtf16LeStringLiteral("ScriptHookV.dll"),
+        .RDR2 => std.unicode.utf8ToUtf16LeStringLiteral("ScriptHookRDR2.dll"),
     };
 }
 
-/// Internal state for ScriptHook bindings.
-/// Initialization is thread-safe via `std.once`.
-/// Post-initialization access assumes single-threaded usage (script thread).
-const State = struct {
-    dll: ?std.DynLib = null,
-    resolved: std.StringHashMap(windows.FARPROC) = .init(std.heap.page_allocator),
-    game: ?Game = null,
-    init_error: ?Error = null,
-};
+extern "kernel32" fn GetModuleHandleW(
+    lpModuleName: ?[*:0]const u16,
+) callconv(.winapi) ?windows.HMODULE;
 
-var state: State = .{};
+extern "kernel32" fn LoadLibraryW(
+    lpLibFileName: [*:0]const u16,
+) callconv(.winapi) ?windows.HMODULE;
 
-fn doInit() void {
+extern "kernel32" fn GetProcAddress(
+    hModule: windows.HMODULE,
+    lpProcName: [*:0]const u8,
+) callconv(.winapi) ?windows.FARPROC;
+
+/// Cached result of `currentGame()`. `std.atomic.Value` cannot hold `?Game`,
+/// so `.unknown` stands in for "not detected yet".
+var detected_game: std.atomic.Value(enum(u8) { unknown, GTAV, RDR2 }) = .init(.unknown);
+
+/// Detects the running game from the host executable name.
+/// A successful detection is cached; failures are retried on the next call.
+fn currentGame() Error!Game {
+    switch (detected_game.load(.acquire)) {
+        .unknown => {},
+        .GTAV => return .GTAV,
+        .RDR2 => return .RDR2,
+    }
+
     const allocator = std.heap.page_allocator;
 
     const module_filename = getModulePathZ(allocator, null) catch {
-        state.init_error = Error.GetModuleFileNameFailed;
-        return;
+        return Error.GetModuleFileNameFailed;
     };
     defer allocator.free(module_filename);
 
@@ -71,45 +83,53 @@ fn doInit() void {
     if (std.mem.eql(u8, module_name, "GTA5") or
         std.mem.eql(u8, module_name, "GTA5_Enhanced"))
     {
-        state.game = .GTAV;
+        detected_game.store(.GTAV, .release);
+        return .GTAV;
     } else if (std.mem.eql(u8, module_name, "RDR2")) {
-        state.game = .RDR2;
+        detected_game.store(.RDR2, .release);
+        return .RDR2;
     } else {
-        state.init_error = Error.UnsupportedGame;
+        return Error.UnsupportedGame;
     }
 }
 
-var init_once = std.once(doInit);
+var script_hook_module: std.atomic.Value(?windows.HMODULE) = .init(null);
 
-fn ensureInitialized() Error!void {
-    init_once.call();
-    if (state.init_error) |err| return err;
+/// Returns the ScriptHook DLL handle, loading the DLL only if it is not already mapped.
+/// `scriptRegister()` is called from `DllMain`, where `LoadLibraryW` must be avoided,
+/// so the already-loaded module is looked up first.
+fn scriptHookModule() Error!windows.HMODULE {
+    if (script_hook_module.load(.acquire)) |module| return module;
+
+    const name = libraryName(try currentGame());
+    const module = GetModuleHandleW(name) orelse
+        LoadLibraryW(name) orelse
+        return Error.DllLoadFailed;
+
+    script_hook_module.store(module, .release);
+    return module;
+}
+
+/// Returns the cache slot for the exported symbol `name`.
+fn symbolCache(comptime name: [:0]const u8) *std.atomic.Value(?*anyopaque) {
+    const S = struct {
+        // Referencing `name` makes each instantiation a distinct type. Without it,
+        // every symbol would share one `slot`.
+        const symbol = name;
+        var slot: std.atomic.Value(?*anyopaque) = .init(null);
+    };
+    return &S.slot;
 }
 
 fn resolve(comptime T: type, comptime name: [:0]const u8) Error!T {
-    try ensureInitialized();
+    const cache = symbolCache(name);
+    if (cache.load(.acquire)) |func| return @ptrCast(func);
 
-    if (state.dll == null) {
-        const lib = getLibraryName(state.game.?);
-        state.dll = std.DynLib.open(lib) catch {
-            return Error.DllLoadFailed;
-        };
-    }
+    const func = GetProcAddress(try scriptHookModule(), name) orelse
+        return Error.FunctionResolutionFailed;
 
-    if (state.resolved.get(name)) |func| {
-        return @ptrCast(@constCast(func));
-    }
-
-    var lib = state.dll.?;
-    if (lib.lookup(T, name)) |func| {
-        state.resolved.put(name, @ptrCast(@constCast(func))) catch {
-            return Error.OutOfMemory;
-        };
-
-        return func;
-    }
-
-    return Error.FunctionResolutionFailed;
+    cache.store(@ptrCast(func), .release);
+    return @ptrCast(func);
 }
 
 // Texture
@@ -546,9 +566,7 @@ pub const GameVersionError = error{
 ///
 /// Returns an error if the game is not GTA V.
 pub fn getGameVersionGTAV() (Error || GameVersionError)!GameVersionGTAV {
-    try ensureInitialized();
-
-    if (state.game != .GTAV) {
+    if (try currentGame() != .GTAV) {
         return GameVersionError.NotGTAV;
     }
 
@@ -559,9 +577,7 @@ pub fn getGameVersionGTAV() (Error || GameVersionError)!GameVersionGTAV {
 ///
 /// Returns an error if the game is not RDR2.
 pub fn getGameVersionRDR2() (Error || GameVersionError)!GameVersionRDR2 {
-    try ensureInitialized();
-
-    if (state.game != .RDR2) {
+    if (try currentGame() != .RDR2) {
         return GameVersionError.NotRDR2;
     }
 
@@ -569,9 +585,14 @@ pub fn getGameVersionRDR2() (Error || GameVersionError)!GameVersionRDR2 {
 }
 
 test "ScriptHook" {
-    const testing = std.testing;
+    std.testing.refAllDecls(@This());
+}
 
-    testing.refAllDeclsRecursive(@This());
+test "symbolCache gives each symbol its own slot" {
+    var x: u8 = 0;
+    symbolCache("?a@@YAXXZ").store(&x, .release);
+    try std.testing.expectEqual(@as(?*anyopaque, &x), symbolCache("?a@@YAXXZ").load(.acquire));
+    try std.testing.expectEqual(@as(?*anyopaque, null), symbolCache("?b@@YAXXZ").load(.acquire));
 }
 
 /// Errors that can occur during path resolution.
@@ -579,6 +600,12 @@ const PathError = error{
     /// Path exceeds maximum supported length.
     PathTooLong,
 };
+
+extern "kernel32" fn GetModuleFileNameW(
+    hModule: ?windows.HMODULE,
+    lpFilename: [*]u16,
+    nSize: windows.DWORD,
+) callconv(.winapi) windows.DWORD;
 
 fn getModuleFileNameW(
     allocator: std.mem.Allocator,
@@ -592,11 +619,14 @@ fn getModuleFileNameW(
     errdefer allocator.free(buffer);
 
     for (1..MAX_ITERATIONS) |_| {
-        const size = (try windows.GetModuleFileNameW(
+        const size = GetModuleFileNameW(
             module,
             buffer.ptr,
             @intCast(buffer.len),
-        )).len;
+        );
+        if (size == 0) {
+            return windows.unexpectedError(windows.GetLastError());
+        }
         if (size < buffer.len) {
             buffer = try allocator.realloc(buffer, size + 1); // +1 for sentinel
             return buffer[0..size :0];
