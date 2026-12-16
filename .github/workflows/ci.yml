@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    paths:
+      - '**.zig'
+      - '**.zig.zon'
+      - '.github/workflows/ci.yml'
+
+  pull_request:
+    paths:
+      - '**.zig'
+      - '**.zig.zon'
+      - '.github/workflows/ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  # Windows runner so the x86_64-windows test binary runs natively
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Zig
+        uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+
+      - name: Check formatting
+        run: |
+          zig fmt --check src build.zig build.zig.zon
+
+      # build.zig installs no artifact, so a plain `zig build` checks nothing.
+      # The docs step guards the gh-pages workflow; the test step does the full semantic analysis.
+      - name: Build docs
+        run: |
+          zig build docs
+
+      - name: Run tests
+        run: |
+          zig build test --summary all

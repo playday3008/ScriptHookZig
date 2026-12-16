@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# zig fmt expects LF, also on Windows checkouts
+*.zig text eol=lf
+*.zon text eol=lf
