@@ -8,7 +8,13 @@ Zig wrapper for ScriptHookV/ScriptHookRDR2.
 
 ## Requirements
 
-- Zig 0.15.1 or later
+- Zig 0.16.0
+
+## Upgrading from 0.1.x
+
+- Zig 0.16.0 is required.
+- Joaat calls inside function bodies need `comptime` to hash at compile time. Without it they now compile to a runtime call, with no error.
+- `Hook.Error` (and `Invoker.Error`, the same set) has a new member, `GameVersionInfoUnavailable`, so exhaustive switches over it need a new prong.
 
 ## Usage
 
@@ -37,17 +43,20 @@ const script_hook_v = b.dependency(
     },
 );
 
-const lib = b.addLibrary(.{// Your library configuration
+const lib = b.addLibrary(.{ // Your library configuration
     // ...
-    .imports = &.{
+    .root_module = b.createModule(.{
         // ...
-        // Add the import to your library
-        .{
-            .name = "ScriptHookZig",
-            .module = script_hook_v.module("ScriptHookZig"),
+        .imports = &.{
+            // ...
+            // Add the import to your library
+            .{
+                .name = "ScriptHookZig",
+                .module = script_hook_v.module("ScriptHookZig"),
+            },
         },
-    },
-}); 
+    }),
+});
 // ...
 ```
 
@@ -57,7 +66,7 @@ Importing:
 
 ```zig
 const ScriptHookZig = @import("ScriptHookZig");
-const Hook = ScriptHookZig.Hooks;
+const Hook = ScriptHookZig.Hook;
 ```
 
 Using:
@@ -109,6 +118,10 @@ _ = ScriptHookZig.Invoker.push;
 _ = ScriptHookZig.Invoker.invoke;
 ```
 
+Natives returning or taking a script `BOOL` use Zig `bool` with `Invoker.invoke`.
+
+Untyped integer literal arguments become `c_int`, or `u32` if they don't fit, else a compile error asks for an explicit type; float literals become `f32`.
+
 </p>
 </details>
 
@@ -122,6 +135,8 @@ _ = comptime ScriptHookZig.Joaat.atStringHashWithSalt;
 _ = comptime ScriptHookZig.Joaat.atLiteralStringHash;
 _ = comptime ScriptHookZig.Joaat.atStringHash;
 ```
+
+The functions work at runtime; inside a function, write `comptime Joaat.atStringHash(u32, "...")` to hash at compile time (container-level declarations are already comptime).
 
 </p>
 </details>
@@ -156,6 +171,10 @@ _ = Hook.getScriptHandleBaseAddress;
 _ = Hook.getGameVersion;
 _ = Hook.getGameVersionGTAV;
 _ = Hook.getGameVersionRDR2;
+_ = Hook.GameVersionInfo;
+_ = Hook.getGameVersionInfo;
+_ = Hook.nativeCanExecuteInThisContext;    // GTA V only
+_ = Hook.scriptsAreLaunchedUsingReloading; // GTA V only
 ```
 
 </p>
