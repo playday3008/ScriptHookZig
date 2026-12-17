@@ -89,6 +89,28 @@ pub fn build(b: *std.Build) void {
     const docs_step = b.step("docs", "Generate documentation");
     docs_step.dependOn(&docs.step);
 
+    // The self-check example: a ScriptHook script that tests the bindings in the running game.
+    // ScriptHook loads `.asi` files, which are plain DLLs with another extension, so the
+    // library is installed under that name. Only `zig build self-check` builds it.
+    const self_check = b.addLibrary(.{
+        .name = "ShzSelfCheck",
+        .linkage = .dynamic,
+        .root_module = b.createModule(.{
+            .root_source_file = b.path("examples/self_check.zig"),
+            .target = target,
+            .optimize = optimize,
+            .imports = &.{
+                .{ .name = "ScriptHookZig", .module = mod },
+            },
+        }),
+    });
+    const install_self_check = b.addInstallArtifact(self_check, .{
+        .dest_sub_path = "ShzSelfCheck.asi",
+        .implib_dir = .disabled,
+    });
+    const self_check_step = b.step("self-check", "Build the self-check example as zig-out/bin/ShzSelfCheck.asi");
+    self_check_step.dependOn(&install_self_check.step);
+
     // Just like flags, top level steps are also listed in the `--help` menu.
     //
     // The Zig build system is entirely implemented in userland, which means

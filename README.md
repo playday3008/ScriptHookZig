@@ -6,6 +6,34 @@ Zig wrapper for ScriptHookV/ScriptHookRDR2.
 
 - [GTAV Beast Hunt Helper](https://github.com/playday3008/GTAV-Beast-Hunt-Helper)
 
+### Self-check ASI
+
+[`examples/self_check.zig`](examples/self_check.zig) is a small ScriptHook script that tests the bindings in the running game: script registration, game version detection, the newer ScriptHookV exports, and a few natives called through `Invoker.invoke`. It is also a minimal starting point for a script of your own.
+
+```sh
+zig build self-check
+```
+
+This builds `zig-out/bin/ShzSelfCheck.asi` (the default `zig build` does not). Copy it into the game directory next to ScriptHookV.dll or ScriptHookRDR2.dll and load into a session. The script appends to `ShzCheck.log`, next to the ASI. An excerpt:
+
+```text
+info: === ShzSelfCheck loaded ===
+info: DllMain: process attach, registering scriptMain
+info(check): scriptMain: reached after attach and scriptRegister
+info: getGameVersion: GTA V VER_1_0_3889_0 (102)
+...
+info: getGameVersionInfo.orResource: 1.0.3889.0
+info(check): nativeCanExecuteInThisContext: true
+...
+info: drawTexture: present
+...
+info(check): GET_GAME_TIMER around scriptWait(100): 51234 -> 51340
+info: scriptMain: checks done, idling
+...
+```
+
+Each load starts with a `===` header, so a dev-mode reload (Ctrl+R) adds a new run below the previous one. If the script cannot be registered, no checks run: the header is followed by one `error` line naming the export and the error, e.g. `error: scriptRegister: DllLoadFailed` when ScriptHookV.dll is missing. The script logs through `std.log`, so every line reads like the output of `std.log.defaultLog`, `level(scope): message`, and each message starts with what it is about: `error` is a failure, `info(check)` is a check that passed, `info` reports a value to compare yourself (e.g. the version against the game executable's "File version"), and `warning` means the ScriptHook build lacks an optional export. Both games run the same checks; the detected game only selects which native hashes the script calls.
+
 ## Requirements
 
 - Zig 0.16.0

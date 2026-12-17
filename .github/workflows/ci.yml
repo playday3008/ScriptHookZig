@@ -30,7 +30,7 @@ jobs:
 
       - name: Check formatting
         run: |
-          zig fmt --check src build.zig build.zig.zon
+          zig fmt --check src examples build.zig build.zig.zon
 
       # build.zig installs no artifact, so a plain `zig build` checks nothing.
       # The docs step guards the gh-pages workflow; the test step does the full semantic analysis.
@@ -41,3 +41,7 @@ jobs:
       - name: Run tests
         run: |
           zig build test --summary all
+
+      - name: Build self-check example
+        run: |
+          zig build self-check
