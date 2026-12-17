@@ -2,7 +2,7 @@
 //!
 //! Requires Zig 0.16.0.
 //!
-//! - `Hook` binds the ScriptHookV / ScriptHookRDR2 exports. Each export is one declaration named like the ScriptHook export: `Hook.drawTexture.get()` returns the function pointer, or null if it cannot be resolved (e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise error), and `Hook.load(.{ .scriptWait, .drawTexture })` resolves several at once into a struct of plain function pointers, or null if any of them cannot be resolved.
+//! - `Hook` binds the ScriptHookV / ScriptHookRDR2 exports. Each export is one declaration named like the ScriptHook export: `Hook.drawTexture.get()` returns the function pointer, or null if it cannot be resolved (e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export), `Hook.drawTexture.resolve()` returns the function pointer or the precise `Hook.Error`, and `Hook.load(.{ .scriptWait, .drawTexture })` resolves several at once into a struct of plain function pointers, or null if any of them cannot be resolved.
 //! - Helpers live on the export they build on and return errors instead of null: `Hook.scriptWait.terminate()`, `Hook.getGameVersion.gtav()` / `.rdr2()` and `Hook.getGameVersionInfo.orResource()`.
 //! - `Hook.getGameVersionInfo.orResource()` returns the game executable's version as `Hook.GameVersionInfo`, from ScriptHookV's export or, on older ScriptHookV builds and RDR2, from the executable's version resource.
 //! - `Hook.nativeCanExecuteInThisContext` and `Hook.scriptsAreLaunchedUsingReloading` are GTA V only and need a recent ScriptHookV; otherwise their `get()` returns null.

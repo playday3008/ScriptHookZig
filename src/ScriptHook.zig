@@ -2,12 +2,11 @@
 //!
 //! Bindings for ScriptHookV (GTA V) and ScriptHookRDR2 (Red Dead Redemption 2).
 //!
-//! Every export is declared once, named like the ScriptHook export. `get()` resolves it
-//! (null if it cannot be resolved, e.g. game not recognised, ScriptHook DLL could not be loaded,
-//! or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise
-//! error) and `load()` resolves several at once.
-//! Helpers built on an export (`scriptWait.terminate()`, `getGameVersion.gtav()` / `.rdr2()`,
-//! `getGameVersionInfo.orResource()`) return errors instead of panicking.
+//! Every export is declared once, named like the ScriptHook export.
+//! `get()` resolves it, or returns null if it cannot be resolved (e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export).
+//! `resolve()` resolves it too, but returns the precise error instead of null, as the helpers and `Invoker` do.
+//! `load()` resolves several at once.
+//! Helpers built on an export (`scriptWait.terminate()`, `getGameVersion.gtav()` / `.rdr2()`, `getGameVersionInfo.orResource()`) return errors instead of panicking.
 //!
 //! ## Thread Safety
 //!
@@ -218,7 +217,7 @@ pub const scriptWait = Export(
     struct {
         /// Calls `scriptWait(0xFFFFFFFF)`, which effectively waits indefinitely.
         pub fn terminate() Error!void {
-            const func = try loader.resolve(scriptWait.Fn, scriptWait.symbol);
+            const func = try scriptWait.resolve();
             func(0xFFFFFFFF);
         }
     },
@@ -404,7 +403,7 @@ pub const getGameVersion = Export(
                 return GameVersionError.NotGTAV;
             }
 
-            const func = try loader.resolve(getGameVersion.Fn, getGameVersion.symbol);
+            const func = try getGameVersion.resolve();
             return @enumFromInt(func());
         }
 
@@ -416,7 +415,7 @@ pub const getGameVersion = Export(
                 return GameVersionError.NotRDR2;
             }
 
-            const func = try loader.resolve(getGameVersion.Fn, getGameVersion.symbol);
+            const func = try getGameVersion.resolve();
             return @enumFromInt(func());
         }
     },
@@ -466,7 +465,7 @@ pub const getGameVersionInfo = Export(
         /// Returns `Error.GameVersionInfoUnavailable` if neither source gave a version.
         pub fn orResource() Error!GameVersionInfo {
             const from_export: ?GameVersionInfo = switch (try loader.currentGame()) {
-                .GTAV => if (loader.resolve(getGameVersionInfo.Fn, getGameVersionInfo.symbol)) |func| func() else |err| switch (err) {
+                .GTAV => if (getGameVersionInfo.resolve()) |func| func() else |err| switch (err) {
                     Error.FunctionResolutionFailed => null,
                     else => |e| return e,
                 },
@@ -558,6 +557,7 @@ test "every export is declared once with its mangled name" {
     inline for (export_table, 0..) |row, i| {
         try std.testing.expectEqualStrings(row.mangled, @field(@This(), row.name).symbol);
         try std.testing.expect(@field(@This(), row.name).get() == null);
+        try std.testing.expectError(Error.UnsupportedGame, @field(@This(), row.name).resolve());
         for (export_table[0..i]) |prev| {
             try std.testing.expect(!std.mem.eql(u8, prev.name, row.name));
             try std.testing.expect(!std.mem.eql(u8, prev.mangled, row.mangled));

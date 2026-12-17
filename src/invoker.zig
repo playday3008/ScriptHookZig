@@ -5,7 +5,6 @@
 const std = @import("std");
 
 const ScriptHook = @import("ScriptHook.zig");
-const loader = @import("loader.zig");
 
 /// Errors that can occur during native function invocation.
 pub const Error = ScriptHook.Error;
@@ -19,7 +18,7 @@ pub inline fn push(
     /// Value to push
     val: T,
 ) Error!void {
-    const nativePush64 = try loader.resolve(ScriptHook.nativePush64.Fn, ScriptHook.nativePush64.symbol);
+    const nativePush64 = try ScriptHook.nativePush64.resolve();
     nativePush64(encodeArg(T, val));
 }
 
@@ -92,7 +91,7 @@ pub inline fn invoke(
     /// Arguments to pass to the native function
     args: anytype,
 ) Error!R {
-    const nativeInit = try loader.resolve(ScriptHook.nativeInit.Fn, ScriptHook.nativeInit.symbol);
+    const nativeInit = try ScriptHook.nativeInit.resolve();
     nativeInit(hash);
 
     const ArgsType = @TypeOf(args);
@@ -108,13 +107,12 @@ pub inline fn invoke(
         try push(@TypeOf(field), field);
     }
 
-    const nativeCall = try loader.resolve(ScriptHook.nativeCall.Fn, ScriptHook.nativeCall.symbol);
+    const nativeCall = try ScriptHook.nativeCall.resolve();
     return decodeReturn(R, nativeCall());
 }
 
 test "invoker" {
     std.testing.refAllDecls(@This());
-    _ = loader;
 }
 
 test "invoke and push propagate the game detection error" {
