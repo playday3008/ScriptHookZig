@@ -13,13 +13,6 @@ pub const Game = enum {
     RDR2,
 };
 
-fn libraryName(game: Game) [*:0]const u16 {
-    return switch (game) {
-        .GTAV => std.unicode.utf8ToUtf16LeStringLiteral("ScriptHookV.dll"),
-        .RDR2 => std.unicode.utf8ToUtf16LeStringLiteral("ScriptHookRDR2.dll"),
-    };
-}
-
 /// Cached result of `currentGame()`. `std.atomic.Value` cannot hold `?Game`.
 var detected_game: std.atomic.Value(enum(u8) {
     /// Not detected yet.
@@ -62,6 +55,13 @@ pub fn currentGame() Error!Game {
     }
 }
 
+test "currentGame remembers that the game is not recognised" {
+    // The test executable is neither GTA5.exe nor RDR2.exe.
+    try std.testing.expectError(Error.UnsupportedGame, currentGame());
+    try std.testing.expectEqual(.unsupported, detected_game.load(.acquire));
+    try std.testing.expectError(Error.UnsupportedGame, currentGame());
+}
+
 /// Cache slot of `scriptHookModule()`, in the same form as the export slots of `symbolCache`.
 var script_hook_module: std.atomic.Value(?*anyopaque) = .init(null);
 
@@ -79,18 +79,27 @@ pub fn scriptHookModule() Error!win32.HMODULE {
     return @ptrCast(try cachedLookup(&script_hook_module, Lookup{}, Error.DllLoadFailed));
 }
 
-/// Returns the cache slot of an exported symbol: null until the first lookup, then the export's address or the not-found marker of `cachedLookup`.
-fn symbolCache(
-    /// Mangled name of the exported symbol.
+/// Resolves an export of the ScriptHook DLL.
+/// The address and `error.FunctionResolutionFailed` for a missing export are cached per export.
+pub fn resolve(
+    /// Function pointer type to return the export as.
+    comptime T: type,
+    /// Mangled name of the export.
     comptime name: [:0]const u8,
-) *std.atomic.Value(?*anyopaque) {
-    const S = struct {
-        // Referencing `name` makes each instantiation a distinct type. Without it,
-        // every symbol would share one `slot`.
-        const symbol = name;
-        var slot: std.atomic.Value(?*anyopaque) = .init(null);
+) Error!T {
+    const Lookup = struct {
+        fn find(_: @This()) Error!?win32.FARPROC {
+            return win32.GetProcAddress(try scriptHookModule(), name);
+        }
     };
-    return &S.slot;
+    return @ptrCast(try cachedLookup(symbolCache(name), Lookup{}, Error.FunctionResolutionFailed));
+}
+
+fn libraryName(game: Game) [*:0]const u16 {
+    return switch (game) {
+        .GTAV => std.unicode.utf8ToUtf16LeStringLiteral("ScriptHookV.dll"),
+        .RDR2 => std.unicode.utf8ToUtf16LeStringLiteral("ScriptHookRDR2.dll"),
+    };
 }
 
 /// Stored in a cache slot to remember that the lookup found nothing. Its address lies in
@@ -118,28 +127,6 @@ fn cachedLookup(
     };
     slot.store(ptr, .release);
     return ptr;
-}
-
-/// Resolves an export of the ScriptHook DLL.
-/// The address and `error.FunctionResolutionFailed` for a missing export are cached per export.
-pub fn resolve(
-    /// Function pointer type to return the export as.
-    comptime T: type,
-    /// Mangled name of the export.
-    comptime name: [:0]const u8,
-) Error!T {
-    const Lookup = struct {
-        fn find(_: @This()) Error!?win32.FARPROC {
-            return win32.GetProcAddress(try scriptHookModule(), name);
-        }
-    };
-    return @ptrCast(try cachedLookup(symbolCache(name), Lookup{}, Error.FunctionResolutionFailed));
-}
-
-test "loader" {
-    std.testing.refAllDecls(@This());
-    _ = module_path;
-    _ = win32;
 }
 
 /// Stand-in for a ScriptHook lookup: returns `result` and counts how often it was asked.
@@ -180,11 +167,18 @@ test "cachedLookup passes a lookup error through and leaves the slot empty" {
     try std.testing.expectEqual(@as(?*anyopaque, null), slot.load(.acquire));
 }
 
-test "currentGame remembers that the game is not recognised" {
-    // The test executable is neither GTA5.exe nor RDR2.exe.
-    try std.testing.expectError(Error.UnsupportedGame, currentGame());
-    try std.testing.expectEqual(.unsupported, detected_game.load(.acquire));
-    try std.testing.expectError(Error.UnsupportedGame, currentGame());
+/// Returns the cache slot of an exported symbol: null until the first lookup, then the export's address or the not-found marker of `cachedLookup`.
+fn symbolCache(
+    /// Mangled name of the exported symbol.
+    comptime name: [:0]const u8,
+) *std.atomic.Value(?*anyopaque) {
+    const S = struct {
+        // Referencing `name` makes each instantiation a distinct type. Without it,
+        // every symbol would share one `slot`.
+        const symbol = name;
+        var slot: std.atomic.Value(?*anyopaque) = .init(null);
+    };
+    return &S.slot;
 }
 
 test "symbolCache gives each symbol its own slot" {
@@ -192,4 +186,10 @@ test "symbolCache gives each symbol its own slot" {
     symbolCache("?a@@YAXXZ").store(&x, .release);
     try std.testing.expectEqual(@as(?*anyopaque, &x), symbolCache("?a@@YAXXZ").load(.acquire));
     try std.testing.expectEqual(@as(?*anyopaque, null), symbolCache("?b@@YAXXZ").load(.acquire));
+}
+
+test "loader" {
+    std.testing.refAllDecls(@This());
+    _ = module_path;
+    _ = win32;
 }

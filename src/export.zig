@@ -18,6 +18,16 @@ pub fn Export(
     return .{};
 }
 
+test "Export.resolve fails with the game detection error without ScriptHook" {
+    const scriptWait = Export("?scriptWait@@YAXK@Z", fn (ms: u32) callconv(.c) void, null);
+    try std.testing.expectError(error.UnsupportedGame, scriptWait.resolve());
+}
+
+test "Export.get is null without ScriptHook" {
+    const scriptWait = Export("?scriptWait@@YAXK@Z", fn (ms: u32) callconv(.c) void, null);
+    try std.testing.expectEqual(@as(?scriptWait.Fn, null), scriptWait.get());
+}
+
 /// Struct of the function pointers named by `names`.
 pub fn Loaded(
     /// Struct declaring the exports.
@@ -48,6 +58,49 @@ pub fn load(
         @field(out, @tagName(name)) = @field(Container, @tagName(name)).get() orelse return null;
     }
     return out;
+}
+
+/// Stand-in for `loader.resolve`: only `add` and `scale` exist.
+fn fakeResolve(comptime T: type, comptime name: [:0]const u8) error{FunctionResolutionFailed}!T {
+    if (comptime std.mem.eql(u8, name, "?add@@YAHHH@Z")) return @ptrCast(&fakeAdd);
+    if (comptime std.mem.eql(u8, name, "?scale@@YAHH@Z")) return @ptrCast(&fakeScale);
+    return error.FunctionResolutionFailed;
+}
+
+fn fakeAdd(a: c_int, b: c_int) callconv(.c) c_int {
+    return a + b;
+}
+
+fn fakeScale(x: c_int) callconv(.c) c_int {
+    return x * 10;
+}
+
+fn FakeExport(comptime mangled: [:0]const u8, comptime F: type, comptime Ext: ?type) Merged(Base(fakeResolve, mangled, F), Ext) {
+    return .{};
+}
+
+const Fake = struct {
+    pub const add = FakeExport("?add@@YAHHH@Z", fn (a: c_int, b: c_int) callconv(.c) c_int, null);
+    pub const missing = FakeExport("?missing@@YAXXZ", fn () callconv(.c) void, null);
+    pub const scale = FakeExport("?scale@@YAHH@Z", fn (x: c_int) callconv(.c) c_int, struct {
+        pub fn twice(x: c_int) ?c_int {
+            const f = Fake.scale.get() orelse return null;
+            return f(f(x));
+        }
+    });
+};
+
+test "load resolves every name or returns null" {
+    const sh = load(Fake, .{ .add, .scale }) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(c_int, 9), sh.add(4, 5));
+    try std.testing.expectEqual(@as(c_int, 20), sh.scale(2));
+    try std.testing.expectEqual(@as(?Loaded(Fake, .{ .add, .missing }), null), load(Fake, .{ .add, .missing }));
+}
+
+test "load yields the plain pointer for a merged export" {
+    const L = Loaded(Fake, .{.scale});
+    try std.testing.expectEqual(Fake.scale.Fn, @FieldType(L, "scale"));
+    try std.testing.expectEqual(1, @typeInfo(L).@"struct".fields.len);
 }
 
 /// The part every export shares.
@@ -81,6 +134,29 @@ fn Base(
     };
 }
 
+test "get returns the export when present and null when missing" {
+    const add = Fake.add.get() orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqual(@as(c_int, 5), add(2, 3));
+    try std.testing.expectEqual(@as(?Fake.missing.Fn, null), Fake.missing.get());
+}
+
+test "resolve returns the export when present and the precise error when missing" {
+    const add = try Fake.add.resolve();
+    try std.testing.expectEqual(@as(c_int, 5), add(2, 3));
+    try std.testing.expectError(error.FunctionResolutionFailed, Fake.missing.resolve());
+}
+
+test "get agrees with resolve" {
+    try std.testing.expectEqual(try Fake.add.resolve(), Fake.add.get().?);
+    try std.testing.expectEqual(@as(?Fake.missing.Fn, null), Fake.missing.get());
+    try std.testing.expectError(error.FunctionResolutionFailed, Fake.missing.resolve());
+}
+
+test "Fn is the pointer to the C signature" {
+    try std.testing.expectEqual(*const fn (a: c_int, b: c_int) callconv(.c) c_int, Fake.add.Fn);
+    try std.testing.expectEqual(?Fake.add.Fn, @typeInfo(@TypeOf(Fake.add.get)).@"fn".return_type.?);
+}
+
 /// Zig has no declaration merge, so the pub declarations of `B` and `Ext` become
 /// comptime fields of one struct, read like declarations: `x.Fn`, `x.get()`.
 fn Merged(
@@ -105,89 +181,13 @@ fn Merged(
     return @Struct(.auto, null, &names, &types, &attrs);
 }
 
-test "export" {
-    std.testing.refAllDecls(@This());
-    _ = loader;
-}
-
-/// Stand-in for `loader.resolve`: only `add` and `scale` exist.
-fn fakeResolve(comptime T: type, comptime name: [:0]const u8) error{FunctionResolutionFailed}!T {
-    if (comptime std.mem.eql(u8, name, "?add@@YAHHH@Z")) return @ptrCast(&fakeAdd);
-    if (comptime std.mem.eql(u8, name, "?scale@@YAHH@Z")) return @ptrCast(&fakeScale);
-    return error.FunctionResolutionFailed;
-}
-
-fn fakeAdd(a: c_int, b: c_int) callconv(.c) c_int {
-    return a + b;
-}
-
-fn fakeScale(x: c_int) callconv(.c) c_int {
-    return x * 10;
-}
-
-fn FakeExport(comptime mangled: [:0]const u8, comptime F: type, comptime Ext: ?type) Merged(Base(fakeResolve, mangled, F), Ext) {
-    return .{};
-}
-
-const Fake = struct {
-    pub const add = FakeExport("?add@@YAHHH@Z", fn (a: c_int, b: c_int) callconv(.c) c_int, null);
-    pub const missing = FakeExport("?missing@@YAXXZ", fn () callconv(.c) void, null);
-    pub const scale = FakeExport("?scale@@YAHH@Z", fn (x: c_int) callconv(.c) c_int, struct {
-        pub fn twice(x: c_int) ?c_int {
-            const f = Fake.scale.get() orelse return null;
-            return f(f(x));
-        }
-    });
-};
-
-test "get returns the export when present and null when missing" {
-    const add = Fake.add.get() orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(c_int, 5), add(2, 3));
-    try std.testing.expectEqual(@as(?Fake.missing.Fn, null), Fake.missing.get());
-}
-
-test "resolve returns the export when present and the precise error when missing" {
-    const add = try Fake.add.resolve();
-    try std.testing.expectEqual(@as(c_int, 5), add(2, 3));
-    try std.testing.expectError(error.FunctionResolutionFailed, Fake.missing.resolve());
-}
-
-test "get agrees with resolve" {
-    try std.testing.expectEqual(try Fake.add.resolve(), Fake.add.get().?);
-    try std.testing.expectEqual(@as(?Fake.missing.Fn, null), Fake.missing.get());
-    try std.testing.expectError(error.FunctionResolutionFailed, Fake.missing.resolve());
-}
-
-test "Export.resolve fails with the game detection error without ScriptHook" {
-    const scriptWait = Export("?scriptWait@@YAXK@Z", fn (ms: u32) callconv(.c) void, null);
-    try std.testing.expectError(error.UnsupportedGame, scriptWait.resolve());
-}
-
-test "Export.get is null without ScriptHook" {
-    const scriptWait = Export("?scriptWait@@YAXK@Z", fn (ms: u32) callconv(.c) void, null);
-    try std.testing.expectEqual(@as(?scriptWait.Fn, null), scriptWait.get());
-}
-
-test "Fn is the pointer to the C signature" {
-    try std.testing.expectEqual(*const fn (a: c_int, b: c_int) callconv(.c) c_int, Fake.add.Fn);
-    try std.testing.expectEqual(?Fake.add.Fn, @typeInfo(@TypeOf(Fake.add.get)).@"fn".return_type.?);
-}
-
 test "Ext helper is callable on the export and reaches get" {
     try std.testing.expectEqual(@as(?c_int, 300), Fake.scale.twice(3));
     const scale = Fake.scale.get() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(c_int, 70), scale(7));
 }
 
-test "load resolves every name or returns null" {
-    const sh = load(Fake, .{ .add, .scale }) orelse return error.TestUnexpectedResult;
-    try std.testing.expectEqual(@as(c_int, 9), sh.add(4, 5));
-    try std.testing.expectEqual(@as(c_int, 20), sh.scale(2));
-    try std.testing.expectEqual(@as(?Loaded(Fake, .{ .add, .missing }), null), load(Fake, .{ .add, .missing }));
-}
-
-test "load yields the plain pointer for a merged export" {
-    const L = Loaded(Fake, .{.scale});
-    try std.testing.expectEqual(Fake.scale.Fn, @FieldType(L, "scale"));
-    try std.testing.expectEqual(1, @typeInfo(L).@"struct".fields.len);
+test "export" {
+    std.testing.refAllDecls(@This());
+    _ = loader;
 }

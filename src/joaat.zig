@@ -5,12 +5,6 @@
 
 const std = @import("std");
 
-fn validate(comptime T: type) void {
-    if (@bitSizeOf(T) != 32 and @bitSizeOf(T) != 64) {
-        @compileError("Unsupported hash size, must be 32 or 64 bits");
-    }
-}
-
 /// Returns finalized hash value.
 pub fn atFinalizeHash(
     /// Type of the hash.
@@ -67,6 +61,23 @@ test atLiteralStringHashWithSalt {
     try std.testing.expectEqual(expected, atLiteralStringHashWithSalt(u32, salt, input));
 }
 
+test "atLiteralStringHashWithSalt vectors" {
+    comptime {
+        @setEvalBranchQuota(1_000_000);
+        for (test_vectors.literal_salted_rows) |r| {
+            if (atLiteralStringHashWithSalt(u32, test_vectors.salt32, r.input) != r.h32 or
+                atLiteralStringHashWithSalt(u64, test_vectors.salt64, r.input) != r.h64)
+                @compileError(test_vectors.mismatch("atLiteralStringHashWithSalt", r.input));
+        }
+    }
+    for (test_vectors.literal_salted_rows) |r| {
+        var buf: [64]u8 = undefined;
+        const s = test_vectors.runtimeCopy(&buf, r.input);
+        try std.testing.expectEqual(r.h32, atLiteralStringHashWithSalt(u32, test_vectors.salt32, s));
+        try std.testing.expectEqual(r.h64, atLiteralStringHashWithSalt(u64, test_vectors.salt64, s));
+    }
+}
+
 /// Returns a hash of a string.
 pub fn atStringHashWithSalt(
     /// Type of the hash.
@@ -111,6 +122,23 @@ test atStringHashWithSalt {
     try std.testing.expectEqual(@as(u32, 0x6BC9DC0C), quoted);
 }
 
+test "atStringHashWithSalt vectors" {
+    comptime {
+        @setEvalBranchQuota(1_000_000);
+        for (test_vectors.string_salted_rows) |r| {
+            if (atStringHashWithSalt(u32, test_vectors.salt32, r.input) != r.h32 or
+                atStringHashWithSalt(u64, test_vectors.salt64, r.input) != r.h64)
+                @compileError(test_vectors.mismatch("atStringHashWithSalt", r.input));
+        }
+    }
+    for (test_vectors.string_salted_rows) |r| {
+        var buf: [64]u8 = undefined;
+        const s = test_vectors.runtimeCopy(&buf, r.input);
+        try std.testing.expectEqual(r.h32, atStringHashWithSalt(u32, test_vectors.salt32, s));
+        try std.testing.expectEqual(r.h64, atStringHashWithSalt(u64, test_vectors.salt64, s));
+    }
+}
+
 /// Returns a hash of a literal string.
 pub fn atLiteralStringHash(
     /// Type of the hash.
@@ -127,6 +155,22 @@ pub fn atLiteralStringHash(
 test atLiteralStringHash {
     try std.testing.expectEqual(@as(u32, 0x4A93AFF3), comptime atLiteralStringHash(u32, "DAWG"));
     try std.testing.expectEqual(@as(u32, 0x4A93AFF3), atLiteralStringHash(u32, "DAWG"));
+}
+
+test "atLiteralStringHash vectors" {
+    comptime {
+        @setEvalBranchQuota(1_000_000);
+        for (test_vectors.literal_rows) |r| {
+            if (atLiteralStringHash(u32, r.input) != r.h32 or atLiteralStringHash(u64, r.input) != r.h64)
+                @compileError(test_vectors.mismatch("atLiteralStringHash", r.input));
+        }
+    }
+    for (test_vectors.literal_rows) |r| {
+        var buf: [64]u8 = undefined;
+        const s = test_vectors.runtimeCopy(&buf, r.input);
+        try std.testing.expectEqual(r.h32, atLiteralStringHash(u32, s));
+        try std.testing.expectEqual(r.h64, atLiteralStringHash(u64, s));
+    }
 }
 
 /// Returns a hash of a string.
@@ -150,6 +194,36 @@ pub fn atStringHash(
 test atStringHash {
     try std.testing.expectEqual(@as(u32, 0xDC085FA0), comptime atStringHash(u32, "DAWG"));
     try std.testing.expectEqual(@as(u32, 0xDC085FA0), atStringHash(u32, "dawg"));
+}
+
+test "atStringHash vectors" {
+    comptime {
+        @setEvalBranchQuota(1_000_000);
+        for (test_vectors.string_rows) |r| {
+            if (atStringHash(u32, r.input) != r.h32 or atStringHash(u64, r.input) != r.h64)
+                @compileError(test_vectors.mismatch("atStringHash", r.input));
+        }
+    }
+    for (test_vectors.string_rows) |r| {
+        var buf: [64]u8 = undefined;
+        const s = test_vectors.runtimeCopy(&buf, r.input);
+        try std.testing.expectEqual(r.h32, atStringHash(u32, s));
+        try std.testing.expectEqual(r.h64, atStringHash(u64, s));
+    }
+}
+
+test "comptime hash of a long string stays within the branch quota" {
+    const long = "a" ** 10_000;
+    const h = comptime atStringHash(u32, long);
+    var buf: [10_000]u8 = undefined;
+    @memset(&buf, 'a');
+    try std.testing.expectEqual(h, atStringHash(u32, &buf));
+}
+
+fn validate(comptime T: type) void {
+    if (@bitSizeOf(T) != 32 and @bitSizeOf(T) != 64) {
+        @compileError("Unsupported hash size, must be 32 or 64 bits");
+    }
 }
 
 const test_vectors = struct {
@@ -265,80 +339,6 @@ const test_vectors = struct {
         return std.fmt.comptimePrint(name ++ " comptime mismatch for \"{f}\"", .{std.zig.fmtString(input)});
     }
 };
-
-test "atLiteralStringHash vectors" {
-    comptime {
-        @setEvalBranchQuota(1_000_000);
-        for (test_vectors.literal_rows) |r| {
-            if (atLiteralStringHash(u32, r.input) != r.h32 or atLiteralStringHash(u64, r.input) != r.h64)
-                @compileError(test_vectors.mismatch("atLiteralStringHash", r.input));
-        }
-    }
-    for (test_vectors.literal_rows) |r| {
-        var buf: [64]u8 = undefined;
-        const s = test_vectors.runtimeCopy(&buf, r.input);
-        try std.testing.expectEqual(r.h32, atLiteralStringHash(u32, s));
-        try std.testing.expectEqual(r.h64, atLiteralStringHash(u64, s));
-    }
-}
-
-test "atStringHash vectors" {
-    comptime {
-        @setEvalBranchQuota(1_000_000);
-        for (test_vectors.string_rows) |r| {
-            if (atStringHash(u32, r.input) != r.h32 or atStringHash(u64, r.input) != r.h64)
-                @compileError(test_vectors.mismatch("atStringHash", r.input));
-        }
-    }
-    for (test_vectors.string_rows) |r| {
-        var buf: [64]u8 = undefined;
-        const s = test_vectors.runtimeCopy(&buf, r.input);
-        try std.testing.expectEqual(r.h32, atStringHash(u32, s));
-        try std.testing.expectEqual(r.h64, atStringHash(u64, s));
-    }
-}
-
-test "atLiteralStringHashWithSalt vectors" {
-    comptime {
-        @setEvalBranchQuota(1_000_000);
-        for (test_vectors.literal_salted_rows) |r| {
-            if (atLiteralStringHashWithSalt(u32, test_vectors.salt32, r.input) != r.h32 or
-                atLiteralStringHashWithSalt(u64, test_vectors.salt64, r.input) != r.h64)
-                @compileError(test_vectors.mismatch("atLiteralStringHashWithSalt", r.input));
-        }
-    }
-    for (test_vectors.literal_salted_rows) |r| {
-        var buf: [64]u8 = undefined;
-        const s = test_vectors.runtimeCopy(&buf, r.input);
-        try std.testing.expectEqual(r.h32, atLiteralStringHashWithSalt(u32, test_vectors.salt32, s));
-        try std.testing.expectEqual(r.h64, atLiteralStringHashWithSalt(u64, test_vectors.salt64, s));
-    }
-}
-
-test "atStringHashWithSalt vectors" {
-    comptime {
-        @setEvalBranchQuota(1_000_000);
-        for (test_vectors.string_salted_rows) |r| {
-            if (atStringHashWithSalt(u32, test_vectors.salt32, r.input) != r.h32 or
-                atStringHashWithSalt(u64, test_vectors.salt64, r.input) != r.h64)
-                @compileError(test_vectors.mismatch("atStringHashWithSalt", r.input));
-        }
-    }
-    for (test_vectors.string_salted_rows) |r| {
-        var buf: [64]u8 = undefined;
-        const s = test_vectors.runtimeCopy(&buf, r.input);
-        try std.testing.expectEqual(r.h32, atStringHashWithSalt(u32, test_vectors.salt32, s));
-        try std.testing.expectEqual(r.h64, atStringHashWithSalt(u64, test_vectors.salt64, s));
-    }
-}
-
-test "comptime hash of a long string stays within the branch quota" {
-    const long = "a" ** 10_000;
-    const h = comptime atStringHash(u32, long);
-    var buf: [10_000]u8 = undefined;
-    @memset(&buf, 'a');
-    try std.testing.expectEqual(h, atStringHash(u32, &buf));
-}
 
 test "joaat" {
     std.testing.refAllDecls(@This());

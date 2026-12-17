@@ -445,6 +445,12 @@ pub const GameVersionInfo = extern struct {
     }
 };
 
+test GameVersionInfo {
+    var buf: [32]u8 = undefined;
+    const v: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 3889, .revision = 0 };
+    try std.testing.expectEqualStrings("1.0.3889.0", try std.fmt.bufPrint(&buf, "{f}", .{v}));
+}
+
 /// Gets the game executable's file version, parsed by ScriptHookV from the executable's FileVersion.
 ///
 /// Exists since ScriptHookV 1.0.3337.0; ScriptHookRDR2 does not export it.
@@ -478,6 +484,20 @@ pub const getGameVersionInfo = Export(
     },
 );
 
+test "helpers propagate the game detection error" {
+    try std.testing.expectError(Error.UnsupportedGame, scriptWait.terminate());
+    try std.testing.expectError(Error.UnsupportedGame, getGameVersion.gtav());
+    try std.testing.expectError(Error.UnsupportedGame, getGameVersion.rdr2());
+    try std.testing.expectError(Error.UnsupportedGame, getGameVersionInfo.orResource());
+}
+
+test "helpers have their signatures" {
+    try std.testing.expectEqual(fn () Error!void, @TypeOf(scriptWait.terminate));
+    try std.testing.expectEqual(fn () (Error || GameVersionError)!GameVersionGTAV, @TypeOf(getGameVersion.gtav));
+    try std.testing.expectEqual(fn () (Error || GameVersionError)!GameVersionRDR2, @TypeOf(getGameVersion.rdr2));
+    try std.testing.expectEqual(fn () Error!GameVersionInfo, @TypeOf(getGameVersionInfo.orResource));
+}
+
 /// Returns whether natives can be called from the current thread.
 ///
 /// Exported since ScriptHookV 1.0.3337.0; on older builds `get()` returns null.
@@ -501,49 +521,6 @@ pub const scriptsAreLaunchedUsingReloading = Export(
     fn () callconv(.c) bool,
     null,
 );
-
-test "ScriptHook" {
-    std.testing.refAllDecls(@This());
-    _ = exports;
-    _ = game_version;
-    _ = loader;
-    _ = win32;
-}
-
-test "GameVersionInfo format" {
-    var buf: [32]u8 = undefined;
-    const v: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 3889, .revision = 0 };
-    try std.testing.expectEqualStrings("1.0.3889.0", try std.fmt.bufPrint(&buf, "{f}", .{v}));
-}
-
-/// Every export with the mangled name of the wrapper it replaced.
-const export_table = [_]struct { name: []const u8, mangled: []const u8 }{
-    // zig fmt: off
-    .{ .name = "createTexture",                    .mangled = "?createTexture@@YAHPEBD@Z" },
-    .{ .name = "drawTexture",                      .mangled = "?drawTexture@@YAXHHHHMMMMMMMMMMMM@Z" },
-    .{ .name = "presentCallbackRegister",          .mangled = "?presentCallbackRegister@@YAXP6AXPEAX@Z@Z" },
-    .{ .name = "presentCallbackUnregister",        .mangled = "?presentCallbackUnregister@@YAXP6AXPEAX@Z@Z" },
-    .{ .name = "keyboardHandlerRegister",          .mangled = "?keyboardHandlerRegister@@YAXP6AXKGEHHHH@Z@Z" },
-    .{ .name = "keyboardHandlerUnregister",        .mangled = "?keyboardHandlerUnregister@@YAXP6AXKGEHHHH@Z@Z" },
-    .{ .name = "scriptWait",                       .mangled = "?scriptWait@@YAXK@Z" },
-    .{ .name = "scriptRegister",                   .mangled = "?scriptRegister@@YAXPEAUHINSTANCE__@@P6AXXZ@Z" },
-    .{ .name = "scriptRegisterAdditionalThread",   .mangled = "?scriptRegisterAdditionalThread@@YAXPEAUHINSTANCE__@@P6AXXZ@Z" },
-    .{ .name = "scriptUnregister",                 .mangled = "?scriptUnregister@@YAXPEAUHINSTANCE__@@@Z" },
-    .{ .name = "nativeInit",                       .mangled = "?nativeInit@@YAX_K@Z" },
-    .{ .name = "nativePush64",                     .mangled = "?nativePush64@@YAX_K@Z" },
-    .{ .name = "nativeCall",                       .mangled = "?nativeCall@@YAPEA_KXZ" },
-    .{ .name = "getGlobalPtr",                     .mangled = "?getGlobalPtr@@YAPEA_KH@Z" },
-    .{ .name = "worldGetAllVehicles",              .mangled = "?worldGetAllVehicles@@YAHPEAHH@Z" },
-    .{ .name = "worldGetAllPeds",                  .mangled = "?worldGetAllPeds@@YAHPEAHH@Z" },
-    .{ .name = "worldGetAllObjects",               .mangled = "?worldGetAllObjects@@YAHPEAHH@Z" },
-    .{ .name = "worldGetAllPickups",               .mangled = "?worldGetAllPickups@@YAHPEAHH@Z" },
-    .{ .name = "getScriptHandleBaseAddress",       .mangled = "?getScriptHandleBaseAddress@@YAPEAEH@Z" },
-    .{ .name = "getGameVersion",                   .mangled = "?getGameVersion@@YA?AW4eGameVersion@@XZ" },
-    .{ .name = "getGameVersionInfo",               .mangled = "?getGameVersionInfo@@YA?AUGameVersionInfo@@XZ" },
-    .{ .name = "nativeCanExecuteInThisContext",    .mangled = "?nativeCanExecuteInThisContext@@YA_NXZ" },
-    .{ .name = "scriptsAreLaunchedUsingReloading", .mangled = "?scriptsAreLaunchedUsingReloading@@YA_NXZ" },
-    // zig fmt: on
-};
 
 /// MSVC x64 name of a `__cdecl` free function, as the export table spells it.
 /// Covers only the types the exports use, without back-references: no export repeats a multi-character parameter type.
@@ -593,6 +570,35 @@ fn mangleType(comptime T: type) []const u8 {
     };
 }
 
+/// Every export with the mangled name of the wrapper it replaced.
+const export_table = [_]struct { name: []const u8, mangled: []const u8 }{
+    // zig fmt: off
+    .{ .name = "createTexture",                    .mangled = "?createTexture@@YAHPEBD@Z" },
+    .{ .name = "drawTexture",                      .mangled = "?drawTexture@@YAXHHHHMMMMMMMMMMMM@Z" },
+    .{ .name = "presentCallbackRegister",          .mangled = "?presentCallbackRegister@@YAXP6AXPEAX@Z@Z" },
+    .{ .name = "presentCallbackUnregister",        .mangled = "?presentCallbackUnregister@@YAXP6AXPEAX@Z@Z" },
+    .{ .name = "keyboardHandlerRegister",          .mangled = "?keyboardHandlerRegister@@YAXP6AXKGEHHHH@Z@Z" },
+    .{ .name = "keyboardHandlerUnregister",        .mangled = "?keyboardHandlerUnregister@@YAXP6AXKGEHHHH@Z@Z" },
+    .{ .name = "scriptWait",                       .mangled = "?scriptWait@@YAXK@Z" },
+    .{ .name = "scriptRegister",                   .mangled = "?scriptRegister@@YAXPEAUHINSTANCE__@@P6AXXZ@Z" },
+    .{ .name = "scriptRegisterAdditionalThread",   .mangled = "?scriptRegisterAdditionalThread@@YAXPEAUHINSTANCE__@@P6AXXZ@Z" },
+    .{ .name = "scriptUnregister",                 .mangled = "?scriptUnregister@@YAXPEAUHINSTANCE__@@@Z" },
+    .{ .name = "nativeInit",                       .mangled = "?nativeInit@@YAX_K@Z" },
+    .{ .name = "nativePush64",                     .mangled = "?nativePush64@@YAX_K@Z" },
+    .{ .name = "nativeCall",                       .mangled = "?nativeCall@@YAPEA_KXZ" },
+    .{ .name = "getGlobalPtr",                     .mangled = "?getGlobalPtr@@YAPEA_KH@Z" },
+    .{ .name = "worldGetAllVehicles",              .mangled = "?worldGetAllVehicles@@YAHPEAHH@Z" },
+    .{ .name = "worldGetAllPeds",                  .mangled = "?worldGetAllPeds@@YAHPEAHH@Z" },
+    .{ .name = "worldGetAllObjects",               .mangled = "?worldGetAllObjects@@YAHPEAHH@Z" },
+    .{ .name = "worldGetAllPickups",               .mangled = "?worldGetAllPickups@@YAHPEAHH@Z" },
+    .{ .name = "getScriptHandleBaseAddress",       .mangled = "?getScriptHandleBaseAddress@@YAPEAEH@Z" },
+    .{ .name = "getGameVersion",                   .mangled = "?getGameVersion@@YA?AW4eGameVersion@@XZ" },
+    .{ .name = "getGameVersionInfo",               .mangled = "?getGameVersionInfo@@YA?AUGameVersionInfo@@XZ" },
+    .{ .name = "nativeCanExecuteInThisContext",    .mangled = "?nativeCanExecuteInThisContext@@YA_NXZ" },
+    .{ .name = "scriptsAreLaunchedUsingReloading", .mangled = "?scriptsAreLaunchedUsingReloading@@YA_NXZ" },
+    // zig fmt: on
+};
+
 test "every export is declared once with its mangled name" {
     comptime var declared = 0;
     inline for (@typeInfo(@This()).@"struct".decls) |decl| {
@@ -614,16 +620,10 @@ test "every export is declared once with its mangled name" {
     }
 }
 
-test "helpers propagate the game detection error" {
-    try std.testing.expectError(Error.UnsupportedGame, scriptWait.terminate());
-    try std.testing.expectError(Error.UnsupportedGame, getGameVersion.gtav());
-    try std.testing.expectError(Error.UnsupportedGame, getGameVersion.rdr2());
-    try std.testing.expectError(Error.UnsupportedGame, getGameVersionInfo.orResource());
-}
-
-test "helpers have their signatures" {
-    try std.testing.expectEqual(fn () Error!void, @TypeOf(scriptWait.terminate));
-    try std.testing.expectEqual(fn () (Error || GameVersionError)!GameVersionGTAV, @TypeOf(getGameVersion.gtav));
-    try std.testing.expectEqual(fn () (Error || GameVersionError)!GameVersionRDR2, @TypeOf(getGameVersion.rdr2));
-    try std.testing.expectEqual(fn () Error!GameVersionInfo, @TypeOf(getGameVersionInfo.orResource));
+test "ScriptHook" {
+    std.testing.refAllDecls(@This());
+    _ = exports;
+    _ = game_version;
+    _ = loader;
+    _ = win32;
 }

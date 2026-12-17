@@ -9,6 +9,45 @@ const ScriptHook = @import("ScriptHook.zig");
 /// Errors that can occur during native function invocation.
 pub const Error = ScriptHook.Error;
 
+/// Invokes a native function with the given hash and arguments.
+///
+/// Returns the result of the native function, or an error if the
+/// ScriptHook DLL could not be loaded or a function could not be resolved.
+///
+/// Arguments are pushed with `push`, so untyped integer literals become `c_int` (or `u32` if they do not fit) and untyped float literals become `f32`.
+pub inline fn invoke(
+    /// Return type
+    comptime R: type,
+    /// Native function hash
+    hash: u64,
+    /// Arguments to pass to the native function
+    args: anytype,
+) Error!R {
+    const nativeInit = try ScriptHook.nativeInit.resolve();
+    nativeInit(hash);
+
+    const ArgsType = @TypeOf(args);
+    const args_type_info = @typeInfo(ArgsType);
+    if (args_type_info != .@"struct") {
+        @compileError("expected tuple or struct argument, found " ++ @typeName(ArgsType));
+    }
+
+    const fields_info = args_type_info.@"struct".fields;
+    inline for (fields_info) |field_info| {
+        const field_name = field_info.name;
+        const field = @field(args, field_name);
+        try push(@TypeOf(field), field);
+    }
+
+    const nativeCall = try ScriptHook.nativeCall.resolve();
+    return decodeReturn(R, nativeCall());
+}
+
+test "invoke accepts untyped literals" {
+    // Analysis only: @TypeOf instantiates the call without running it.
+    _ = @TypeOf(invoke(void, 0, .{ 1, 2.5, 0xDEADBEEF, true }));
+}
+
 /// Pushes a value of type `T` onto the native argument stack.
 ///
 /// An untyped integer literal is pushed as `c_int`, or `u32` if it does not fit, else it is a compile error; an untyped float literal is pushed as `f32`.
@@ -20,6 +59,11 @@ pub inline fn push(
 ) Error!void {
     const nativePush64 = try ScriptHook.nativePush64.resolve();
     nativePush64(encodeArg(T, val));
+}
+
+test "invoke and push propagate the game detection error" {
+    try std.testing.expectError(Error.UnsupportedGame, invoke(void, 0, .{1}));
+    try std.testing.expectError(Error.UnsupportedGame, push(c_int, 1));
 }
 
 /// Encodes a native argument into a 64-bit slot.
@@ -58,6 +102,16 @@ fn encodeArg(
     }
 }
 
+test "encodeArg literals" {
+    try std.testing.expectEqual(@as(u64, 1), encodeArg(comptime_int, 1));
+    try std.testing.expectEqual(@as(u64, 0x00000000FFFFFFFF), encodeArg(comptime_int, -1));
+    try std.testing.expectEqual(encodeArg(c_int, -1), encodeArg(comptime_int, -1));
+    try std.testing.expectEqual(@as(u64, 0xDEADBEEF), encodeArg(comptime_int, 0xDEADBEEF));
+    try std.testing.expectEqual(@as(u64, @as(u32, @bitCast(@as(f32, 2.5)))), encodeArg(comptime_float, 2.5));
+    try std.testing.expectEqual(@as(u64, 1), encodeArg(bool, true));
+    try std.testing.expectEqual(@as(u64, 0), encodeArg(bool, false));
+}
+
 /// Reads a native return value from the return buffer.
 ///
 /// A script BOOL is a 32-bit int in a 64-bit slot, and the upper half is not
@@ -77,68 +131,14 @@ fn decodeReturn(
     return @as(*const R, @ptrCast(@alignCast(slot))).*;
 }
 
-/// Invokes a native function with the given hash and arguments.
-///
-/// Returns the result of the native function, or an error if the
-/// ScriptHook DLL could not be loaded or a function could not be resolved.
-///
-/// Arguments are pushed with `push`, so untyped integer literals become `c_int` (or `u32` if they do not fit) and untyped float literals become `f32`.
-pub inline fn invoke(
-    /// Return type
-    comptime R: type,
-    /// Native function hash
-    hash: u64,
-    /// Arguments to pass to the native function
-    args: anytype,
-) Error!R {
-    const nativeInit = try ScriptHook.nativeInit.resolve();
-    nativeInit(hash);
-
-    const ArgsType = @TypeOf(args);
-    const args_type_info = @typeInfo(ArgsType);
-    if (args_type_info != .@"struct") {
-        @compileError("expected tuple or struct argument, found " ++ @typeName(ArgsType));
-    }
-
-    const fields_info = args_type_info.@"struct".fields;
-    inline for (fields_info) |field_info| {
-        const field_name = field_info.name;
-        const field = @field(args, field_name);
-        try push(@TypeOf(field), field);
-    }
-
-    const nativeCall = try ScriptHook.nativeCall.resolve();
-    return decodeReturn(R, nativeCall());
-}
-
-test "invoker" {
-    std.testing.refAllDecls(@This());
-}
-
-test "invoke and push propagate the game detection error" {
-    try std.testing.expectError(Error.UnsupportedGame, invoke(void, 0, .{1}));
-    try std.testing.expectError(Error.UnsupportedGame, push(c_int, 1));
-}
-
-test "encodeArg literals" {
-    try std.testing.expectEqual(@as(u64, 1), encodeArg(comptime_int, 1));
-    try std.testing.expectEqual(@as(u64, 0x00000000FFFFFFFF), encodeArg(comptime_int, -1));
-    try std.testing.expectEqual(encodeArg(c_int, -1), encodeArg(comptime_int, -1));
-    try std.testing.expectEqual(@as(u64, 0xDEADBEEF), encodeArg(comptime_int, 0xDEADBEEF));
-    try std.testing.expectEqual(@as(u64, @as(u32, @bitCast(@as(f32, 2.5)))), encodeArg(comptime_float, 2.5));
-    try std.testing.expectEqual(@as(u64, 1), encodeArg(bool, true));
-    try std.testing.expectEqual(@as(u64, 0), encodeArg(bool, false));
-}
-
-test "invoke accepts untyped literals" {
-    // Analysis only: @TypeOf instantiates the call without running it.
-    _ = @TypeOf(invoke(void, 0, .{ 1, 2.5, 0xDEADBEEF, true }));
-}
-
 test "decodeReturn bool ignores bits above the int" {
     try std.testing.expect(!decodeReturn(bool, &@as(u64, 0xFFFFFFFF00000000)));
     try std.testing.expect(decodeReturn(bool, &@as(u64, 2)));
     try std.testing.expect(decodeReturn(bool, &@as(u64, 1)));
     try std.testing.expect(!decodeReturn(bool, &@as(u64, 0)));
     try std.testing.expectEqual(@as(c_int, -1), decodeReturn(c_int, &@as(u64, 0x00000000FFFFFFFF)));
+}
+
+test "invoker" {
+    std.testing.refAllDecls(@This());
 }
