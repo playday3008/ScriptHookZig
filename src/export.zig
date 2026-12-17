@@ -8,7 +8,7 @@ const loader = @import("loader.zig");
 ///
 /// The result has `Fn` (`*const F`), `get()` (resolves the export; null if it cannot be
 /// resolved: game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook
-/// build lacks the export) and every pub declaration of `Ext`.
+/// build lacks the export), `symbol` (`mangled`) and every pub declaration of `Ext`.
 pub fn Export(
     /// Mangled name of the export.
     comptime mangled: [:0]const u8,
@@ -63,6 +63,9 @@ fn Base(
         /// Pointer to the export's C signature.
         pub const Fn = *const F;
 
+        /// The mangled export name.
+        pub const symbol = mangled;
+
         /// Resolves the export, or null if it cannot be resolved for any reason.
         pub fn get() ?Fn {
             return resolveFn(Fn, mangled) catch null;
@@ -88,7 +91,8 @@ fn Merged(
         const value = @field(if (i < b.len) B else E, decl.name);
         names[i] = decl.name;
         types[i] = @TypeOf(value);
-        attrs[i] = .{ .@"comptime" = true, .default_value_ptr = &value };
+        // `@ptrCast` because a pointer to a slice or pointer (e.g. `symbol`) does not coerce to `*const anyopaque`.
+        attrs[i] = .{ .@"comptime" = true, .default_value_ptr = @ptrCast(&value) };
     }
     return @Struct(.auto, null, &names, &types, &attrs);
 }
