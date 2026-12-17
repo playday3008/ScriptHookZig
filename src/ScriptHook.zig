@@ -12,8 +12,8 @@
 //!
 //! These bindings follow ScriptHook's threading model:
 //! - Initialization is thread-safe (game detection, DLL handle and resolved functions are cached atomically)
-//! - After initialization, functions should be called from the script thread only
-//!   (this matches ScriptHook's requirement that natives be called from the script thread)
+//! - Natives, and the exports documented as callable only in the same thread as natives, run on a script thread, e.g. in the function passed to `scriptRegister`.
+//! - The register and unregister exports run in `DllMain`, on process attach and detach.
 
 const std = @import("std");
 
