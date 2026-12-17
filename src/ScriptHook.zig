@@ -15,6 +15,7 @@
 const std = @import("std");
 
 const Types = @import("types.zig");
+const exports = @import("export.zig");
 const game_version = @import("game_version.zig");
 const loader = @import("loader.zig");
 const win32 = @import("win32.zig");
@@ -38,6 +39,16 @@ pub const Error = error{
     /// Neither the `getGameVersionInfo` export nor the game executable's version resource gave a version.
     GameVersionInfoUnavailable,
 };
+
+/// Resolves several exports at once.
+///
+/// Returns a struct whose fields are the resolved function pointers, named like the exports, or null if any of them cannot be resolved.
+pub fn load(
+    /// Tuple of enum literals naming the exports, e.g. `.{ .scriptWait, .drawTexture }`. A misspelled name is a compile error.
+    comptime names: anytype,
+) ?exports.Loaded(@This(), names) {
+    return exports.load(@This(), names);
+}
 
 // Texture
 
@@ -560,6 +571,7 @@ pub fn scriptsAreLaunchedUsingReloading() Error!bool {
 
 test "ScriptHook" {
     std.testing.refAllDecls(@This());
+    _ = exports;
     _ = game_version;
     _ = loader;
     _ = win32;
