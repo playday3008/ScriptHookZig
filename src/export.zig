@@ -1,4 +1,4 @@
-//! Declaring ScriptHook exports once and resolving them with `get()` / `load()`.
+//! Declaring ScriptHook exports once and resolving them with `resolve()`, `get()` or `load()`.
 
 const std = @import("std");
 
@@ -6,9 +6,7 @@ const loader = @import("loader.zig");
 
 /// Declares one ScriptHook export.
 ///
-/// The result has `Fn` (`*const F`), `get()` (resolves the export; null if it cannot be
-/// resolved, e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook
-/// build lacks the export), `symbol` (`mangled`) and every pub declaration of `Ext`.
+/// The result has `Fn` (`*const F`), `resolve()` (resolves the export or returns the precise error), `get()` (the same, but null if it cannot be resolved, e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export), `symbol` (`mangled`) and every pub declaration of `Ext`.
 pub fn Export(
     /// Mangled name of the export.
     comptime mangled: [:0]const u8,
@@ -66,12 +64,19 @@ fn Base(
         /// The mangled export name.
         pub const symbol = mangled;
 
+        /// Error set of `resolveFn`: `Hook.Error` for real exports.
+        const Error = @typeInfo(@TypeOf(resolveFn(Fn, mangled))).error_union.error_set;
+
+        /// Resolves the export, or returns why it cannot be resolved: `error.FunctionResolutionFailed` if this ScriptHook build lacks it, else the error of game detection or of loading the ScriptHook DLL.
+        /// The address, a missing export, an unrecognised game and an unloadable ScriptHook DLL are remembered, so later calls return at once; out of memory and module path errors are retried on the next call.
+        pub fn resolve() Error!Fn {
+            return resolveFn(Fn, mangled);
+        }
+
         /// Resolves the export, or null if it cannot be resolved for any reason.
-        /// The address, a missing export, an unrecognised game and an unloadable ScriptHook DLL
-        /// are remembered, so later calls return at once; out of memory and module path errors
-        /// are retried on the next call.
+        /// Same as `resolve()` with the error dropped, and cached the same way.
         pub fn get() ?Fn {
-            return resolveFn(Fn, mangled) catch null;
+            return resolve() catch null;
         }
     };
 }
@@ -139,6 +144,23 @@ test "get returns the export when present and null when missing" {
     const add = Fake.add.get() orelse return error.TestUnexpectedResult;
     try std.testing.expectEqual(@as(c_int, 5), add(2, 3));
     try std.testing.expectEqual(@as(?Fake.missing.Fn, null), Fake.missing.get());
+}
+
+test "resolve returns the export when present and the precise error when missing" {
+    const add = try Fake.add.resolve();
+    try std.testing.expectEqual(@as(c_int, 5), add(2, 3));
+    try std.testing.expectError(error.FunctionResolutionFailed, Fake.missing.resolve());
+}
+
+test "get agrees with resolve" {
+    try std.testing.expectEqual(try Fake.add.resolve(), Fake.add.get().?);
+    try std.testing.expectEqual(@as(?Fake.missing.Fn, null), Fake.missing.get());
+    try std.testing.expectError(error.FunctionResolutionFailed, Fake.missing.resolve());
+}
+
+test "Export.resolve fails with the game detection error without ScriptHook" {
+    const scriptWait = Export("?scriptWait@@YAXK@Z", fn (ms: u32) callconv(.c) void, null);
+    try std.testing.expectError(error.UnsupportedGame, scriptWait.resolve());
 }
 
 test "Export.get is null without ScriptHook" {
