@@ -43,6 +43,7 @@ pub const Vector2 = extern struct {
         validateSize(@This(), expected_size);
     }
 };
+
 pub const Vector3 = extern struct {
     x: f32,
     _x: u32 = 0, // Padding
@@ -56,6 +57,7 @@ pub const Vector3 = extern struct {
         validateSize(@This(), expected_size);
     }
 };
+
 pub const Vector4 = extern struct {
     x: f32,
     _x: u32 = 0, // Padding
