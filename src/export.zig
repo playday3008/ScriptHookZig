@@ -7,7 +7,7 @@ const loader = @import("loader.zig");
 /// Declares one ScriptHook export.
 ///
 /// The result has `Fn` (`*const F`), `get()` (resolves the export; null if it cannot be
-/// resolved: game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook
+/// resolved, e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook
 /// build lacks the export), `symbol` (`mangled`) and every pub declaration of `Ext`.
 pub fn Export(
     /// Mangled name of the export.
@@ -67,6 +67,9 @@ fn Base(
         pub const symbol = mangled;
 
         /// Resolves the export, or null if it cannot be resolved for any reason.
+        /// The address, a missing export, an unrecognised game and an unloadable ScriptHook DLL
+        /// are remembered, so later calls return at once; out of memory and module path errors
+        /// are retried on the next call.
         pub fn get() ?Fn {
             return resolveFn(Fn, mangled) catch null;
         }
