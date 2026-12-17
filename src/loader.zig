@@ -20,15 +20,23 @@ fn libraryName(game: Game) [*:0]const u16 {
     };
 }
 
-/// Cached result of `currentGame()`. `std.atomic.Value` cannot hold `?Game`,
-/// so `.unknown` stands in for "not detected yet".
-var detected_game: std.atomic.Value(enum(u8) { unknown, GTAV, RDR2 }) = .init(.unknown);
+/// Cached result of `currentGame()`. `std.atomic.Value` cannot hold `?Game`.
+var detected_game: std.atomic.Value(enum(u8) {
+    /// Not detected yet.
+    unknown,
+    /// Detected, but not a supported game.
+    unsupported,
+    GTAV,
+    RDR2,
+}) = .init(.unknown);
 
 /// Detects the running game from the host executable name.
-/// A successful detection is cached; failures are retried on the next call.
+/// The result is cached, including `error.UnsupportedGame`; only errors reading the
+/// executable path (out of memory, module path errors) are retried on the next call.
 pub fn currentGame() Error!Game {
     switch (detected_game.load(.acquire)) {
         .unknown => {},
+        .unsupported => return Error.UnsupportedGame,
         .GTAV => return .GTAV,
         .RDR2 => return .RDR2,
     }
@@ -49,29 +57,33 @@ pub fn currentGame() Error!Game {
         detected_game.store(.RDR2, .release);
         return .RDR2;
     } else {
+        detected_game.store(.unsupported, .release);
         return Error.UnsupportedGame;
     }
 }
 
-var script_hook_module: std.atomic.Value(?win32.HMODULE) = .init(null);
+/// Cache slot of `scriptHookModule()`, in the same form as the export slots of `symbolCache`.
+var script_hook_module: std.atomic.Value(?*anyopaque) = .init(null);
 
 /// Returns the ScriptHook DLL handle, loading the DLL only if it is not already mapped.
 /// `scriptRegister()` is called from `DllMain`, where `LoadLibraryW` must be avoided,
-/// so the already-loaded module is looked up first.
+/// so the already-loaded module is looked up first. The handle and `error.DllLoadFailed`
+/// are cached; errors of `currentGame()` are cached or retried as described there.
 pub fn scriptHookModule() Error!win32.HMODULE {
-    if (script_hook_module.load(.acquire)) |module| return module;
-
-    const name = libraryName(try currentGame());
-    const module = win32.GetModuleHandleW(name) orelse
-        win32.LoadLibraryW(name) orelse
-        return Error.DllLoadFailed;
-
-    script_hook_module.store(module, .release);
-    return module;
+    const Lookup = struct {
+        fn find(_: @This()) Error!?win32.HMODULE {
+            const name = libraryName(try currentGame());
+            return win32.GetModuleHandleW(name) orelse win32.LoadLibraryW(name);
+        }
+    };
+    return @ptrCast(try cachedLookup(&script_hook_module, Lookup{}, Error.DllLoadFailed));
 }
 
-/// Returns the cache slot for the exported symbol `name`.
-fn symbolCache(comptime name: [:0]const u8) *std.atomic.Value(?*anyopaque) {
+/// Returns the cache slot of an exported symbol: null until the first lookup, then the export's address or the not-found marker of `cachedLookup`.
+fn symbolCache(
+    /// Mangled name of the exported symbol.
+    comptime name: [:0]const u8,
+) *std.atomic.Value(?*anyopaque) {
     const S = struct {
         // Referencing `name` makes each instantiation a distinct type. Without it,
         // every symbol would share one `slot`.
@@ -81,21 +93,98 @@ fn symbolCache(comptime name: [:0]const u8) *std.atomic.Value(?*anyopaque) {
     return &S.slot;
 }
 
-pub fn resolve(comptime T: type, comptime name: [:0]const u8) Error!T {
-    const cache = symbolCache(name);
-    if (cache.load(.acquire)) |func| return @ptrCast(func);
+/// Stored in a cache slot to remember that the lookup found nothing. Its address lies in
+/// this module's own data, so no export or module handle of another DLL can equal it.
+var not_found_marker: u8 = 0;
 
-    const func = win32.GetProcAddress(try scriptHookModule(), name) orelse
-        return Error.FunctionResolutionFailed;
+/// Returns the pointer cached in `slot`, or calls `lookup.find()` and caches its outcome.
+/// Errors of `lookup.find()` are returned without caching, so the next call retries.
+/// Two threads racing on an empty slot may both look up and store; both store the same outcome.
+fn cachedLookup(
+    /// Cache slot; null while nothing is cached.
+    slot: *std.atomic.Value(?*anyopaque),
+    /// Has `find()`, returning the pointer, null if nothing was found, or an error.
+    lookup: anytype,
+    /// Returned for a null result of `lookup.find()`, now and on every later call.
+    comptime not_found: Error,
+) Error!*anyopaque {
+    if (slot.load(.acquire)) |ptr| {
+        if (ptr == @as(*anyopaque, &not_found_marker)) return not_found;
+        return ptr;
+    }
+    const ptr = try lookup.find() orelse {
+        slot.store(&not_found_marker, .release);
+        return not_found;
+    };
+    slot.store(ptr, .release);
+    return ptr;
+}
 
-    cache.store(@ptrCast(func), .release);
-    return @ptrCast(func);
+/// Resolves an export of the ScriptHook DLL.
+/// The address and `error.FunctionResolutionFailed` for a missing export are cached per export.
+pub fn resolve(
+    /// Function pointer type to return the export as.
+    comptime T: type,
+    /// Mangled name of the export.
+    comptime name: [:0]const u8,
+) Error!T {
+    const Lookup = struct {
+        fn find(_: @This()) Error!?win32.FARPROC {
+            return win32.GetProcAddress(try scriptHookModule(), name);
+        }
+    };
+    return @ptrCast(try cachedLookup(symbolCache(name), Lookup{}, Error.FunctionResolutionFailed));
 }
 
 test "loader" {
     std.testing.refAllDecls(@This());
     _ = module_path;
     _ = win32;
+}
+
+/// Stand-in for a ScriptHook lookup: returns `result` and counts how often it was asked.
+const CountingLookup = struct {
+    result: Error!?*anyopaque,
+    calls: usize = 0,
+
+    fn find(self: *CountingLookup) Error!?*anyopaque {
+        self.calls += 1;
+        return self.result;
+    }
+};
+
+test "cachedLookup returns a found pointer and looks it up only once" {
+    var export_stub: u8 = 0;
+    var slot: std.atomic.Value(?*anyopaque) = .init(null);
+    var lookup: CountingLookup = .{ .result = &export_stub };
+
+    try std.testing.expectEqual(@as(*anyopaque, &export_stub), try cachedLookup(&slot, &lookup, Error.FunctionResolutionFailed));
+    try std.testing.expectEqual(@as(*anyopaque, &export_stub), try cachedLookup(&slot, &lookup, Error.FunctionResolutionFailed));
+    try std.testing.expectEqual(1, lookup.calls);
+}
+
+test "cachedLookup remembers a missing export" {
+    var slot: std.atomic.Value(?*anyopaque) = .init(null);
+    var lookup: CountingLookup = .{ .result = null };
+
+    try std.testing.expectError(Error.FunctionResolutionFailed, cachedLookup(&slot, &lookup, Error.FunctionResolutionFailed));
+    try std.testing.expectError(Error.FunctionResolutionFailed, cachedLookup(&slot, &lookup, Error.FunctionResolutionFailed));
+    try std.testing.expectEqual(1, lookup.calls);
+}
+
+test "cachedLookup passes a lookup error through and leaves the slot empty" {
+    var slot: std.atomic.Value(?*anyopaque) = .init(null);
+    var lookup: CountingLookup = .{ .result = Error.DllLoadFailed };
+
+    try std.testing.expectError(Error.DllLoadFailed, cachedLookup(&slot, &lookup, Error.FunctionResolutionFailed));
+    try std.testing.expectEqual(@as(?*anyopaque, null), slot.load(.acquire));
+}
+
+test "currentGame remembers that the game is not recognised" {
+    // The test executable is neither GTA5.exe nor RDR2.exe.
+    try std.testing.expectError(Error.UnsupportedGame, currentGame());
+    try std.testing.expectEqual(.unsupported, detected_game.load(.acquire));
+    try std.testing.expectError(Error.UnsupportedGame, currentGame());
 }
 
 test "symbolCache gives each symbol its own slot" {

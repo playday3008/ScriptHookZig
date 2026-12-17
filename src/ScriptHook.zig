@@ -3,7 +3,7 @@
 //! Bindings for ScriptHookV (GTA V) and ScriptHookRDR2 (Red Dead Redemption 2).
 //!
 //! Every export is declared once, named like the ScriptHook export. `get()` resolves it
-//! (null if it cannot be resolved: game not recognised, ScriptHook DLL could not be loaded,
+//! (null if it cannot be resolved, e.g. game not recognised, ScriptHook DLL could not be loaded,
 //! or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise
 //! error) and `load()` resolves several at once.
 //! Helpers built on an export (`scriptWait.terminate()`, `getGameVersion.gtav()` / `.rdr2()`,

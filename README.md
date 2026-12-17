@@ -15,7 +15,7 @@ Zig wrapper for ScriptHookV/ScriptHookRDR2.
 - Zig 0.16.0 is required.
 - Joaat calls inside function bodies need `comptime` to hash at compile time. Without it they now compile to a runtime call, with no error.
 - `Hook.Error` (and `Invoker.Error`, the same set) has a new member, `GameVersionInfoUnavailable`, so exhaustive switches over it need a new prong.
-- Exports are no longer wrapper functions returning `Hook.Error!T`. Each one is a declaration with `get()`, which returns the function pointer or null if it cannot be resolved (game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise error): resolve once before the loop with `const scriptWait = Hook.scriptWait.get() orelse return;`, then `try Hook.scriptWait(0)` in the loop becomes `scriptWait(0)`, or resolve several at once with `Hook.load(.{ .scriptWait, .drawTexture })`.
+- Exports are no longer wrapper functions returning `Hook.Error!T`. Each one is a declaration with `get()`, which returns the function pointer or null if it cannot be resolved (e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise error): resolve once before the loop with `const scriptWait = Hook.scriptWait.get() orelse return;`, then `try Hook.scriptWait(0)` in the loop becomes `scriptWait(0)`, or resolve several at once with `Hook.load(.{ .scriptWait, .drawTexture })`.
 - `Hook.wait` is gone; use `Hook.scriptWait`.
 - `Hook.terminate()` is now `Hook.scriptWait.terminate()`.
 - `Hook.getGameVersionGTAV()` / `Hook.getGameVersionRDR2()` are now `Hook.getGameVersion.gtav()` / `Hook.getGameVersion.rdr2()`; `Hook.getGameVersion` itself is an export like the others (`Hook.getGameVersion.get()`).
@@ -186,7 +186,7 @@ _ = Hook.nativeCanExecuteInThisContext;    // GTA V only
 _ = Hook.scriptsAreLaunchedUsingReloading; // GTA V only
 ```
 
-Every export is one declaration named like the ScriptHook export. `Hook.<name>.get()` resolves it and returns the function pointer, of type `Hook.<name>.Fn`, or null if it cannot be resolved (game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise error). Once a lookup succeeds, later calls are one atomic load; a failed lookup is not cached, so a missing export repeats `GetProcAddress` on each `get()` and an unrecognised game repeats game detection. `Hook.<name>.symbol` is the mangled export name.
+Every export is one declaration named like the ScriptHook export. `Hook.<name>.get()` resolves it and returns the function pointer, of type `Hook.<name>.Fn`, or null if it cannot be resolved (e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise error). Once a lookup succeeds, later calls are one atomic load. A missing export, an unrecognised game and a ScriptHook DLL that cannot be loaded are remembered too, so later calls fail at once without repeating `GetProcAddress` or game detection; only out-of-memory and module path errors are retried. `Hook.<name>.symbol` is the mangled export name.
 
 One export, with `if` or `orelse`:
 
