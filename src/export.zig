@@ -60,34 +60,35 @@ pub fn load(
     return out;
 }
 
-/// Stand-in for `loader.resolve`: only `add` and `scale` exist.
-fn fakeResolve(comptime T: type, comptime name: [:0]const u8) error{FunctionResolutionFailed}!T {
-    if (comptime std.mem.eql(u8, name, "?add@@YAHHH@Z")) return @ptrCast(&fakeAdd);
-    if (comptime std.mem.eql(u8, name, "?scale@@YAHH@Z")) return @ptrCast(&fakeScale);
-    return error.FunctionResolutionFailed;
-}
-
-fn fakeAdd(a: c_int, b: c_int) callconv(.c) c_int {
-    return a + b;
-}
-
-fn fakeScale(x: c_int) callconv(.c) c_int {
-    return x * 10;
-}
-
-fn FakeExport(comptime mangled: [:0]const u8, comptime F: type, comptime Ext: ?type) Merged(Base(fakeResolve, mangled, F), Ext) {
-    return .{};
-}
-
+/// Stand-ins for ScriptHook exports: `add` and `scale` resolve, `missing` does not.
 const Fake = struct {
-    pub const add = FakeExport("?add@@YAHHH@Z", fn (a: c_int, b: c_int) callconv(.c) c_int, null);
-    pub const missing = FakeExport("?missing@@YAXXZ", fn () callconv(.c) void, null);
-    pub const scale = FakeExport("?scale@@YAHH@Z", fn (x: c_int) callconv(.c) c_int, struct {
+    pub const add = declare("?add@@YAHHH@Z", fn (a: c_int, b: c_int) callconv(.c) c_int, null);
+    pub const missing = declare("?missing@@YAXXZ", fn () callconv(.c) void, null);
+    pub const scale = declare("?scale@@YAHH@Z", fn (x: c_int) callconv(.c) c_int, struct {
         pub fn twice(x: c_int) ?c_int {
             const f = Fake.scale.get() orelse return null;
             return f(f(x));
         }
     });
+
+    fn declare(comptime mangled: [:0]const u8, comptime F: type, comptime Ext: ?type) Merged(Base(resolve, mangled, F), Ext) {
+        return .{};
+    }
+
+    /// Stand-in for `loader.resolve`: only `add` and `scale` exist.
+    fn resolve(comptime T: type, comptime name: [:0]const u8) error{FunctionResolutionFailed}!T {
+        if (comptime std.mem.eql(u8, name, "?add@@YAHHH@Z")) return @ptrCast(&addImpl);
+        if (comptime std.mem.eql(u8, name, "?scale@@YAHH@Z")) return @ptrCast(&scaleImpl);
+        return error.FunctionResolutionFailed;
+    }
+
+    fn addImpl(a: c_int, b: c_int) callconv(.c) c_int {
+        return a + b;
+    }
+
+    fn scaleImpl(x: c_int) callconv(.c) c_int {
+        return x * 10;
+    }
 };
 
 test "load resolves every name or returns null" {
