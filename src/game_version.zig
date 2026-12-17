@@ -7,10 +7,6 @@ const win32 = @import("win32.zig");
 
 const GameVersionInfo = ScriptHook.GameVersionInfo;
 
-fn isZeroVersion(v: GameVersionInfo) bool {
-    return v.major == 0 and v.minor == 0 and v.build == 0 and v.revision == 0;
-}
-
 /// Returns the first of the two versions that is present and not all zeros, or null if neither is.
 pub fn chooseVersion(
     /// Version from the `getGameVersionInfo` export. ScriptHookV returns zeros when its FileVersion parse failed.
@@ -23,6 +19,17 @@ pub fn chooseVersion(
     return null;
 }
 
+test "chooseVersion prefers a non-zero export, then the resource" {
+    const a: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 3889, .revision = 0 };
+    const b: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 1158, .revision = 13 };
+    const zero: GameVersionInfo = .{ .major = 0, .minor = 0, .build = 0, .revision = 0 };
+    try std.testing.expectEqual(@as(?GameVersionInfo, a), chooseVersion(a, b));
+    try std.testing.expectEqual(@as(?GameVersionInfo, b), chooseVersion(null, b));
+    try std.testing.expectEqual(@as(?GameVersionInfo, b), chooseVersion(zero, b));
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), chooseVersion(zero, null));
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), chooseVersion(null, zero));
+}
+
 /// Reads the file version from a module's `VS_VERSION_INFO` resource (ID 1).
 pub fn readModuleVersion(
     /// Module to read; `null` is the process executable.
@@ -33,6 +40,16 @@ pub fn readModuleVersion(
     const data = win32.LockResource(win32.LoadResource(module, info) orelse return null) orelse return null;
     const bytes: [*]const u8 = @ptrCast(data);
     return parseVersionResource(bytes[0..size]);
+}
+
+test "readModuleVersion on a module without a version resource" {
+    // Zig test executables carry no VERSIONINFO resource. If this assumption is wrong,
+    // assert a non-null result instead and note it in the commit body.
+    try std.testing.expectEqual(@as(?GameVersionInfo, null), readModuleVersion(null));
+}
+
+fn isZeroVersion(v: GameVersionInfo) bool {
+    return v.major == 0 and v.minor == 0 and v.build == 0 and v.revision == 0;
 }
 
 /// Extracts the FileVersion from a raw `VS_VERSION_INFO` resource.
@@ -59,22 +76,6 @@ fn parseVersionResource(
     };
 }
 
-test "game_version" {
-    std.testing.refAllDecls(@This());
-    _ = win32;
-}
-
-test "chooseVersion prefers a non-zero export, then the resource" {
-    const a: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 3889, .revision = 0 };
-    const b: GameVersionInfo = .{ .major = 1, .minor = 0, .build = 1158, .revision = 13 };
-    const zero: GameVersionInfo = .{ .major = 0, .minor = 0, .build = 0, .revision = 0 };
-    try std.testing.expectEqual(@as(?GameVersionInfo, a), chooseVersion(a, b));
-    try std.testing.expectEqual(@as(?GameVersionInfo, b), chooseVersion(null, b));
-    try std.testing.expectEqual(@as(?GameVersionInfo, b), chooseVersion(zero, b));
-    try std.testing.expectEqual(@as(?GameVersionInfo, null), chooseVersion(zero, null));
-    try std.testing.expectEqual(@as(?GameVersionInfo, null), chooseVersion(null, zero));
-}
-
 test "parseVersionResource reads VS_FIXEDFILEINFO" {
     var bytes = [_]u8{0} ** 92;
     std.mem.writeInt(u32, bytes[40..44], 0xFEEF04BD, .little);
@@ -91,8 +92,7 @@ test "parseVersionResource reads VS_FIXEDFILEINFO" {
     try std.testing.expectEqual(@as(?GameVersionInfo, null), parseVersionResource(bytes[0..50]));
 }
 
-test "readModuleVersion on a module without a version resource" {
-    // Zig test executables carry no VERSIONINFO resource. If this assumption is wrong,
-    // assert a non-null result instead and note it in the commit body.
-    try std.testing.expectEqual(@as(?GameVersionInfo, null), readModuleVersion(null));
+test "game_version" {
+    std.testing.refAllDecls(@This());
+    _ = win32;
 }

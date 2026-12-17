@@ -72,6 +72,13 @@ pub extern "kernel32" fn FindResourceW(
     lpType: LPCWSTR_RESOURCE,
 ) callconv(.winapi) ?HRSRC;
 
+test "FindResourceW takes both integer IDs and strings" {
+    const by_id: LPCWSTR_RESOURCE = makeIntResourceW(VS_VERSION_INFO);
+    const by_name: LPCWSTR_RESOURCE = std.unicode.utf8ToUtf16LeStringLiteral("VERSION");
+    _ = FindResourceW(null, by_id, RT_VERSION);
+    _ = FindResourceW(null, by_name, by_name);
+}
+
 pub extern "kernel32" fn LoadResource(
     hModule: ?HMODULE,
     hResInfo: HRSRC,
@@ -88,11 +95,4 @@ pub extern "kernel32" fn SizeofResource(
 
 test "win32" {
     std.testing.refAllDecls(@This());
-}
-
-test "FindResourceW takes both integer IDs and strings" {
-    const by_id: LPCWSTR_RESOURCE = makeIntResourceW(VS_VERSION_INFO);
-    const by_name: LPCWSTR_RESOURCE = std.unicode.utf8ToUtf16LeStringLiteral("VERSION");
-    _ = FindResourceW(null, by_id, RT_VERSION);
-    _ = FindResourceW(null, by_name, by_name);
 }

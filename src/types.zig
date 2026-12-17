@@ -1,6 +1,7 @@
 //! Types used by ScriptHook
 
 const std = @import("std");
+
 const win32 = @import("win32.zig");
 
 pub const Void = win32.DWORD;
@@ -89,4 +90,5 @@ fn validateSize(comptime T: type, comptime expected_size: u32) void {
 
 test "Types" {
     std.testing.refAllDecls(@This());
+    _ = win32;
 }
