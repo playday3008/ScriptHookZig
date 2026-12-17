@@ -15,6 +15,11 @@ Zig wrapper for ScriptHookV/ScriptHookRDR2.
 - Zig 0.16.0 is required.
 - Joaat calls inside function bodies need `comptime` to hash at compile time. Without it they now compile to a runtime call, with no error.
 - `Hook.Error` (and `Invoker.Error`, the same set) has a new member, `GameVersionInfoUnavailable`, so exhaustive switches over it need a new prong.
+- Exports are no longer wrapper functions returning `Hook.Error!T`. Each one is a declaration with `get()`, which returns the function pointer or null if it cannot be resolved (game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise error): resolve once before the loop with `const scriptWait = Hook.scriptWait.get() orelse return;`, then `try Hook.scriptWait(0)` in the loop becomes `scriptWait(0)`, or resolve several at once with `Hook.load(.{ .scriptWait, .drawTexture })`.
+- `Hook.wait` is gone; use `Hook.scriptWait`.
+- `Hook.terminate()` is now `Hook.scriptWait.terminate()`.
+- `Hook.getGameVersionGTAV()` / `Hook.getGameVersionRDR2()` are now `Hook.getGameVersion.gtav()` / `Hook.getGameVersion.rdr2()`; `Hook.getGameVersion` itself is an export like the others (`Hook.getGameVersion.get()`).
+- The game executable's version, with the fallback to its version resource, is `Hook.getGameVersionInfo.orResource()`; `Hook.getGameVersionInfo.get()` is the bare ScriptHookV export.
 
 ## Usage
 
@@ -145,23 +150,24 @@ The functions work at runtime; inside a function, write `comptime Joaat.atString
 <p>
 
 ```zig
-_ = Hook.createTexture;             // GTA V only
-_ = Hook.drawTexture;               // GTA V only
-_ = Hook.PresentCallback;           // GTA V only
-_ = Hook.presentCallbackRegister;   // GTA V only
-_ = Hook.presentCallbackUnregister; // GTA V only
+_ = Hook.load;
+_ = Hook.createTexture;                    // GTA V only
+_ = Hook.drawTexture;                      // GTA V only
+_ = Hook.PresentCallback;                  // GTA V only
+_ = Hook.presentCallbackRegister;          // GTA V only
+_ = Hook.presentCallbackUnregister;        // GTA V only
 _ = Hook.KeyboardHandler;
 _ = Hook.keyboardHandlerRegister;
 _ = Hook.keyboardHandlerUnregister;
 _ = Hook.scriptWait;
+_ = Hook.scriptWait.terminate;
+_ = Hook.ScriptMainCallback;
 _ = Hook.scriptRegister;
 _ = Hook.scriptRegisterAdditionalThread;
 _ = Hook.scriptUnregister;
 _ = Hook.nativeInit;
 _ = Hook.nativePush64;
 _ = Hook.nativeCall;
-_ = Hook.wait;
-_ = Hook.terminate;
 _ = Hook.getGlobalPtr;
 _ = Hook.worldGetAllVehicles;
 _ = Hook.worldGetAllPeds;
@@ -169,12 +175,60 @@ _ = Hook.worldGetAllObjects;
 _ = Hook.worldGetAllPickups;
 _ = Hook.getScriptHandleBaseAddress;
 _ = Hook.getGameVersion;
-_ = Hook.getGameVersionGTAV;
-_ = Hook.getGameVersionRDR2;
+_ = Hook.getGameVersion.gtav;
+_ = Hook.getGameVersion.rdr2;
+_ = Hook.GameVersionGTAV;
+_ = Hook.GameVersionRDR2;
 _ = Hook.GameVersionInfo;
-_ = Hook.getGameVersionInfo;
+_ = Hook.getGameVersionInfo;               // GTA V only
+_ = Hook.getGameVersionInfo.orResource;
 _ = Hook.nativeCanExecuteInThisContext;    // GTA V only
 _ = Hook.scriptsAreLaunchedUsingReloading; // GTA V only
+```
+
+Every export is one declaration named like the ScriptHook export. `Hook.<name>.get()` resolves it and returns the function pointer, of type `Hook.<name>.Fn`, or null if it cannot be resolved (game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export; the helpers and `Invoker` return the precise error). Once a lookup succeeds, later calls are one atomic load; a failed lookup is not cached, so a missing export repeats `GetProcAddress` on each `get()` and an unrecognised game repeats game detection. `Hook.<name>.symbol` is the mangled export name.
+
+One export, with `if` or `orelse`:
+
+```zig
+var logo: c_int = -1;
+
+fn loadLogo() void {
+    const createTexture = Hook.createTexture.get() orelse return;
+    logo = createTexture("C:\\textures\\logo.png");
+}
+
+fn drawLogo() void {
+    if (Hook.drawTexture.get()) |drawTexture| {
+        drawTexture(logo, 0, 0, 100, 0.1, 0.1, 0.5, 0.5, 0.9, 0.1, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+    }
+}
+```
+
+Several exports at once: `Hook.load` returns a struct of plain function pointers named like the exports, or null if any of them cannot be resolved. A misspelled name is a compile error.
+
+```zig
+fn scriptMain() callconv(.c) void {
+    const sh = Hook.load(.{ .scriptWait, .drawTexture }) orelse return;
+    while (true) {
+        sh.drawTexture(logo, 0, 0, 100, 0.1, 0.1, 0.5, 0.5, 0.9, 0.1, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0);
+        sh.scriptWait(0);
+    }
+}
+```
+
+Helpers live on the export they build on and return errors instead of null: `error.FunctionResolutionFailed` if the export is missing, except `orResource()`, which falls back to the executable's version resource and fails with `error.GameVersionInfoUnavailable` only if that also gives no version. Other `Hook.Error` members (`UnsupportedGame`, `DllLoadFailed`, ...) pass through unchanged.
+
+```zig
+try Hook.scriptWait.terminate(); // scriptWait(0xFFFFFFFF), waits indefinitely
+
+// on GTA V (error.NotGTAV on RDR2):
+const gtav: Hook.GameVersionGTAV = try Hook.getGameVersion.gtav();
+// on RDR2 (error.NotRDR2 on GTA V):
+const rdr2: Hook.GameVersionRDR2 = try Hook.getGameVersion.rdr2();
+
+const info: Hook.GameVersionInfo = try Hook.getGameVersionInfo.orResource(); // the export, else the executable's version resource
+std.log.info("game version {f}", .{info});
 ```
 
 </p>
