@@ -26,22 +26,21 @@ Zig wrapper for ScriptHookV/ScriptHookRDR2.
 
 ### Fetch the module
 
-This will add module entry to your `build.zig.zon` file:
+This adds the module to your `build.zig.zon`:
 
 ```sh
-zig fetch --save git+<THIS_REPO_URL>
+zig fetch --save git+https://github.com/playday3008/ScriptHookZig#v0.2.0
 ```
 
 ### Setup in your Zig project
 
-By editing your `build.zig` file, you can include the `ScriptHookZig` module as a dependency.\
-Here is an example of how to do this:
+By editing your `build.zig` file, you can include the `ScriptHookZig` module as a dependency. Here is an example of how to do this:
 
 ```zig
 /// build.zig
 // ...
 // Add the ScriptHookZig dependency
-const script_hook_v = b.dependency(
+const script_hook_zig = b.dependency(
     "ScriptHookZig", // As defined in your build.zig.zon
     .{
         .target = target,
@@ -58,7 +57,7 @@ const lib = b.addLibrary(.{ // Your library configuration
             // Add the import to your library
             .{
                 .name = "ScriptHookZig",
-                .module = script_hook_v.module("ScriptHookZig"),
+                .module = script_hook_zig.module("ScriptHookZig"),
             },
         },
     }),
@@ -75,165 +74,16 @@ const ScriptHookZig = @import("ScriptHookZig");
 const Hook = ScriptHookZig.Hook;
 ```
 
-Using:
+## API documentation
 
-<details><summary>Types</summary>
-<p>
+The [API documentation](https://playday3008.github.io/ScriptHookZig/) is generated from the doc comments; `zig build docs` builds it locally into `zig-out/docs`.
 
-```zig
-_ = ScriptHookZig.Types.Void;
-_ = ScriptHookZig.Types.Any;
-_ = ScriptHookZig.Types.uint;
-_ = ScriptHookZig.Types.Hash;
-_ = ScriptHookZig.Types.Blip;
-_ = ScriptHookZig.Types.Cam;
-_ = ScriptHookZig.Types.Camera;
-_ = ScriptHookZig.Types.CarGenerator;
-_ = ScriptHookZig.Types.ColourIndex;
-_ = ScriptHookZig.Types.CoverPoint;
-_ = ScriptHookZig.Types.Entity;
-_ = ScriptHookZig.Types.FireId;
-_ = ScriptHookZig.Types.Group;
-_ = ScriptHookZig.Types.Interior;
-_ = ScriptHookZig.Types.ItemSet;
-_ = ScriptHookZig.Types.Object;
-_ = ScriptHookZig.Types.Ped;
-_ = ScriptHookZig.Types.Pickup;
-_ = ScriptHookZig.Types.Player;
-_ = ScriptHookZig.Types.ScrHandle;
-_ = ScriptHookZig.Types.Sphere;
-_ = ScriptHookZig.Types.TaskSequence;
-_ = ScriptHookZig.Types.Texture;
-_ = ScriptHookZig.Types.TextureDict;
-_ = ScriptHookZig.Types.Train;
-_ = ScriptHookZig.Types.Vehicle;
-_ = ScriptHookZig.Types.Weapon;
-_ = ScriptHookZig.Types.Vector2;
-_ = ScriptHookZig.Types.Vector3;
-_ = ScriptHookZig.Types.Vector4;
-```
+- [`Hook`](https://playday3008.github.io/ScriptHookZig/#ScriptHookZig.Hook): the ScriptHookV / ScriptHookRDR2 exports, each resolved with `get()` or `resolve()`, and the helpers built on them.
+- [`Invoker`](https://playday3008.github.io/ScriptHookZig/#ScriptHookZig.Invoker): calls game natives by hash.
+- [`Joaat`](https://playday3008.github.io/ScriptHookZig/#ScriptHookZig.Joaat): the Jenkins one-at-a-time hashes the games use for names, at runtime or at compile time.
+- [`Types`](https://playday3008.github.io/ScriptHookZig/#ScriptHookZig.Types): the handle and vector types natives take and return.
 
-</p>
-</details>
-
-<details><summary>Invoker</summary>
-<p>
-
-```zig
-_ = ScriptHookZig.Invoker.push;
-_ = ScriptHookZig.Invoker.invoke;
-```
-
-Natives returning or taking a script `BOOL` use Zig `bool` with `Invoker.invoke`.
-
-Untyped integer literal arguments become `c_int`, or `u32` if they don't fit, else a compile error asks for an explicit type; float literals become `f32`.
-
-</p>
-</details>
-
-<details><summary>Joaat</summary>
-<p>
-
-```zig
-_ = comptime ScriptHookZig.Joaat.atFinalizeHash;
-_ = comptime ScriptHookZig.Joaat.atLiteralStringHashWithSalt;
-_ = comptime ScriptHookZig.Joaat.atStringHashWithSalt;
-_ = comptime ScriptHookZig.Joaat.atLiteralStringHash;
-_ = comptime ScriptHookZig.Joaat.atStringHash;
-```
-
-The functions work at runtime; inside a function, write `comptime Joaat.atStringHash(u32, "...")` to hash at compile time (container-level declarations are already comptime).
-
-</p>
-</details>
-
-<details><summary>Functions</summary>
-<p>
-
-```zig
-_ = Hook.load;
-_ = Hook.createTexture;                    // GTA V only
-_ = Hook.drawTexture;                      // GTA V only
-_ = Hook.PresentCallback;                  // GTA V only
-_ = Hook.presentCallbackRegister;          // GTA V only
-_ = Hook.presentCallbackUnregister;        // GTA V only
-_ = Hook.KeyboardHandler;
-_ = Hook.keyboardHandlerRegister;
-_ = Hook.keyboardHandlerUnregister;
-_ = Hook.scriptWait;
-_ = Hook.scriptWait.terminate;
-_ = Hook.ScriptMainCallback;
-_ = Hook.scriptRegister;
-_ = Hook.scriptRegisterAdditionalThread;
-_ = Hook.scriptUnregister;
-_ = Hook.nativeInit;
-_ = Hook.nativePush64;
-_ = Hook.nativeCall;
-_ = Hook.getGlobalPtr;
-_ = Hook.worldGetAllVehicles;
-_ = Hook.worldGetAllPeds;
-_ = Hook.worldGetAllObjects;
-_ = Hook.worldGetAllPickups;
-_ = Hook.getScriptHandleBaseAddress;
-_ = Hook.getGameVersion;
-_ = Hook.getGameVersion.gtav;
-_ = Hook.getGameVersion.rdr2;
-_ = Hook.GameVersionGTAV;
-_ = Hook.GameVersionRDR2;
-_ = Hook.GameVersionInfo;
-_ = Hook.getGameVersionInfo;               // GTA V only
-_ = Hook.getGameVersionInfo.orResource;
-_ = Hook.nativeCanExecuteInThisContext;    // GTA V only
-_ = Hook.scriptsAreLaunchedUsingReloading; // GTA V only
-```
-
-Every export is one declaration named like the ScriptHook export. `Hook.<name>.get()` resolves it and returns the function pointer, of type `Hook.<name>.Fn`, or null if it cannot be resolved (e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export). `Hook.<name>.resolve()` returns the same pointer, or the precise `Hook.Error` instead of null: `error.FunctionResolutionFailed` if this ScriptHook build lacks the export, else `UnsupportedGame`, `DllLoadFailed` and so on. The helpers and `Invoker` are built on it. Once a lookup succeeds, later calls are one atomic load. A missing export, an unrecognised game and a ScriptHook DLL that cannot be loaded are remembered too, so later calls fail at once without repeating `GetProcAddress` or game detection; only out-of-memory and module path errors are retried. `Hook.<name>.symbol` is the mangled export name.
-
-One export, with `if` or `orelse`:
-
-```zig
-var logo: c_int = -1;
-
-fn loadLogo() void {
-    const createTexture = Hook.createTexture.get() orelse return;
-    logo = createTexture("C:\\textures\\logo.png");
-}
-
-fn drawLogo() void {
-    if (Hook.drawTexture.get()) |drawTexture| {
-        drawTexture(logo, 0, 0, 100, 0.1, 0.1, 0.5, 0.5, 0.9, 0.1, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0);
-    }
-}
-```
-
-Several exports at once: `Hook.load` returns a struct of plain function pointers named like the exports, or null if any of them cannot be resolved. A misspelled name is a compile error.
-
-```zig
-fn scriptMain() callconv(.c) void {
-    const sh = Hook.load(.{ .scriptWait, .drawTexture }) orelse return;
-    while (true) {
-        sh.drawTexture(logo, 0, 0, 100, 0.1, 0.1, 0.5, 0.5, 0.9, 0.1, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0);
-        sh.scriptWait(0);
-    }
-}
-```
-
-Helpers live on the export they build on and return errors instead of null: `error.FunctionResolutionFailed` if the export is missing, except `orResource()`, which falls back to the executable's version resource and fails with `error.GameVersionInfoUnavailable` only if that also gives no version. Other `Hook.Error` members (`UnsupportedGame`, `DllLoadFailed`, ...) pass through unchanged.
-
-```zig
-try Hook.scriptWait.terminate(); // scriptWait(0xFFFFFFFF), waits indefinitely
-
-// on GTA V (error.NotGTAV on RDR2):
-const gtav: Hook.GameVersionGTAV = try Hook.getGameVersion.gtav();
-// on RDR2 (error.NotRDR2 on GTA V):
-const rdr2: Hook.GameVersionRDR2 = try Hook.getGameVersion.rdr2();
-
-const info: Hook.GameVersionInfo = try Hook.getGameVersionInfo.orResource(); // the export, else the executable's version resource
-std.log.info("game version {f}", .{info});
-```
-
-</p>
-</details>
+To resolve several exports at once, see [`Hook.load`](https://playday3008.github.io/ScriptHookZig/#ScriptHookZig.Hook.load). For the game executable's version, use `Hook.getGameVersionInfo.orResource()`, documented with [`Hook.getGameVersionInfo`](https://playday3008.github.io/ScriptHookZig/#ScriptHookZig.Hook.getGameVersionInfo).
 
 ## Acknowledgements
 
