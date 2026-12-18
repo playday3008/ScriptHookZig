@@ -545,6 +545,54 @@ const export_table = [_]struct { name: []const u8, mangled: []const u8 }{
     // zig fmt: on
 };
 
+/// MSVC x64 name of a `__cdecl` free function, as the export table spells it.
+/// Covers only the types the exports use, without back-references: no export repeats a multi-character parameter type.
+fn mangle(
+    /// Name of the function.
+    comptime name: []const u8,
+    /// Function type of the export.
+    comptime F: type,
+) []const u8 {
+    const encoded = comptime mangleType(F);
+    // The SDK's `getGameVersion` returns `enum eGameVersion`, which the binding declares as `c_int` (`H`).
+    if (comptime std.mem.eql(u8, name, "getGameVersion") and @typeInfo(F).@"fn".return_type == c_int) {
+        return "?" ++ name ++ "@@YA?AW4eGameVersion@@" ++ encoded[1..];
+    }
+    return "?" ++ name ++ "@@YA" ++ encoded;
+}
+
+/// MSVC type code of `T`.
+/// A function type is encoded as its return type, parameter types and terminator.
+fn mangleType(comptime T: type) []const u8 {
+    return switch (T) {
+        void => "X",
+        bool => "_N",
+        c_int, win32.BOOL => "H",
+        f32 => "M",
+        u64 => "_K",
+        win32.DWORD => "K",
+        win32.WORD => "G",
+        win32.BYTE => "E",
+        anyopaque => "X",
+        [*:0]const u8 => "PEBD",
+        win32.HINSTANCE => "PEAUHINSTANCE__@@",
+        GameVersionInfo => "UGameVersionInfo@@",
+        else => switch (@typeInfo(T)) {
+            .optional => |o| mangleType(o.child),
+            .pointer => |p| (if (@typeInfo(p.child) == .@"fn") "P6A" else if (p.is_const) "PEB" else "PEA") ++ mangleType(p.child),
+            .@"fn" => |f| blk: {
+                const ret = f.return_type.?;
+                // A struct returned by value is marked `?A`.
+                var out: []const u8 = (if (@typeInfo(ret) == .@"struct") "?A" else "") ++ mangleType(ret);
+                if (f.params.len == 0) break :blk out ++ "XZ";
+                for (f.params) |param| out = out ++ mangleType(param.type.?);
+                break :blk out ++ "@Z";
+            },
+            else => @compileError("mangle: no MSVC type code for " ++ @typeName(T)),
+        },
+    };
+}
+
 test "every export is declared once with its mangled name" {
     comptime var declared = 0;
     inline for (@typeInfo(@This()).@"struct".decls) |decl| {
@@ -556,6 +604,7 @@ test "every export is declared once with its mangled name" {
 
     inline for (export_table, 0..) |row, i| {
         try std.testing.expectEqualStrings(row.mangled, @field(@This(), row.name).symbol);
+        try std.testing.expectEqualStrings(row.mangled, mangle(row.name, @typeInfo(@field(@This(), row.name).Fn).pointer.child));
         try std.testing.expect(@field(@This(), row.name).get() == null);
         try std.testing.expectError(Error.UnsupportedGame, @field(@This(), row.name).resolve());
         for (export_table[0..i]) |prev| {
