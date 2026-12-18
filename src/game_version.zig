@@ -43,8 +43,8 @@ pub fn readModuleVersion(
 }
 
 test "readModuleVersion on a module without a version resource" {
-    // Zig test executables carry no VERSIONINFO resource. If this assumption is wrong,
-    // assert a non-null result instead and note it in the commit body.
+    // Zig test executables carry no VERSIONINFO resource.
+    // If this assumption is wrong, assert a non-null result instead and note it in the commit body.
     try std.testing.expectEqual(@as(?GameVersionInfo, null), readModuleVersion(null));
 }
 
@@ -57,8 +57,7 @@ fn parseVersionResource(
     /// Raw `VS_VERSION_INFO` resource data.
     bytes: []const u8,
 ) ?GameVersionInfo {
-    // 6-byte header plus "VS_VERSION_INFO\0" as UTF-16 is 38 bytes,
-    // and VS_FIXEDFILEINFO follows aligned to 4.
+    // 6-byte header plus "VS_VERSION_INFO\0" as UTF-16 is 38 bytes, and VS_FIXEDFILEINFO follows aligned to 4.
     const fixed_offset = 40;
     const fixed_size = 52; // sizeof(VS_FIXEDFILEINFO)
     if (bytes.len < fixed_offset + fixed_size) return null;

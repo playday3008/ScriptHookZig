@@ -97,8 +97,7 @@ test createTexture {
 ///
 /// Texture instance draw parameters are updated each time script performs corresponding call to `drawTexture()`
 ///
-/// You should always check your textures layout for 16:9, 16:10 and 4:3 screen aspects,\
-/// for ex. in 1280x720, 1440x900 and 1024x768 screen resolutions, use windowed mode for this
+/// You should always check your textures layout for 16:9, 16:10 and 4:3 screen aspects, for ex. in 1280x720, 1440x900 and 1024x768 screen resolutions, use windowed mode for this
 ///
 /// GTAV specific
 pub const drawTexture = Export(
@@ -621,8 +620,7 @@ test getScriptHandleBaseAddress {
 /// Deprecated on GTA V: ScriptHookV keeps it only for compatibility with existing code.
 ///
 /// Returns an integer value that corresponds to the game version.
-/// Cast to the appropriate game version enumeration type for GTAV or RDR2,
-/// or use `getGameVersion.gtav()` / `getGameVersion.rdr2()`, which also check the game.
+/// Cast to the appropriate game version enumeration type for GTAV or RDR2, or use `getGameVersion.gtav()` / `getGameVersion.rdr2()`, which also check the game.
 pub const getGameVersion = Export(
     "?getGameVersion@@YA?AW4eGameVersion@@XZ",
     fn () callconv(.c) c_int,
@@ -705,8 +703,7 @@ pub const getGameVersionInfo = Export(
     struct {
         /// Gets the game executable's file version.
         ///
-        /// On GTA V this uses ScriptHookV's `getGameVersionInfo` export, which exists since
-        /// ScriptHookV 1.0.3337.0 and parses the game executable's FileVersion.
+        /// On GTA V this uses ScriptHookV's `getGameVersionInfo` export, which exists since ScriptHookV 1.0.3337.0 and parses the game executable's FileVersion.
         /// Older ScriptHookV builds and RDR2 fall back to reading the executable's version resource.
         /// ScriptHookRDR2 does not export `getGameVersionInfo`.
         ///

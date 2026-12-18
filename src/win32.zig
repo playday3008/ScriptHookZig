@@ -1,5 +1,4 @@
-//! Win32 declarations used by the bindings: re-exports from `std.os.windows`
-//! and the kernel32 functions and types that std does not provide.
+//! Win32 declarations used by the bindings: re-exports from `std.os.windows` and the kernel32 functions and types that std does not provide.
 
 const std = @import("std");
 const w = std.os.windows;
