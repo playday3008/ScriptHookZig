@@ -78,6 +78,7 @@ pub fn build(b: *std.Build) void {
         },
     });
     var previous_load_test: ?*std.Build.Step = null;
+    // These names mirror the executables `loader.currentGame()` recognises and must be kept in sync with it.
     for ([_][]const u8{ "GTA5", "GTA5_Enhanced", "RDR2" }) |exe_name| {
         const load_test = b.addExecutable(.{
             .name = exe_name,
