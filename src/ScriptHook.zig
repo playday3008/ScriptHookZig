@@ -232,8 +232,8 @@ pub const ScriptMainCallback = ?*const fn () callconv(.c) void;
 pub const scriptRegister = Export(
     "?scriptRegister@@YAXPEAUHINSTANCE__@@P6AXXZ@Z",
     fn (
-        /// This module handle.
-        module: win32.HMODULE,
+        /// This module's handle, as `DllMain` receives it.
+        module: win32.HINSTANCE,
         /// Pointer to the main script function, which is called when the script is started.
         script_main: ScriptMainCallback,
     ) callconv(.c) void,
@@ -245,8 +245,8 @@ pub const scriptRegister = Export(
 pub const scriptRegisterAdditionalThread = Export(
     "?scriptRegisterAdditionalThread@@YAXPEAUHINSTANCE__@@P6AXXZ@Z",
     fn (
-        /// This module handle.
-        module: win32.HMODULE,
+        /// This module's handle, as `DllMain` receives it.
+        module: win32.HINSTANCE,
         /// Pointer to the main script function, which is called when the script is started.
         script_main: ScriptMainCallback,
     ) callconv(.c) void,
@@ -258,8 +258,8 @@ pub const scriptRegisterAdditionalThread = Export(
 pub const scriptUnregister = Export(
     "?scriptUnregister@@YAXPEAUHINSTANCE__@@@Z",
     fn (
-        /// This module handle.
-        module: win32.HMODULE,
+        /// This module's handle, as `DllMain` receives it.
+        module: win32.HINSTANCE,
     ) callconv(.c) void,
     null,
 );

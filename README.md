@@ -16,6 +16,7 @@ Zig wrapper for ScriptHookV/ScriptHookRDR2.
 - Joaat calls inside function bodies need `comptime` to hash at compile time. Without it they now compile to a runtime call, with no error.
 - `Hook.Error` (and `Invoker.Error`, the same set) has a new member, `GameVersionInfoUnavailable`, so exhaustive switches over it need a new prong.
 - Exports are no longer wrapper functions returning `Hook.Error!T`. Each one is a declaration with `get()`, which returns the function pointer or null if it cannot be resolved (e.g. game not recognised, ScriptHook DLL could not be loaded, or this ScriptHook build lacks the export), and `resolve()`, which returns the function pointer or the precise `Hook.Error`. The closest match to the old call is `try Hook.scriptWait(0)` becoming `(try Hook.scriptWait.resolve())(0)`. Better, resolve once before the loop with `const scriptWait = try Hook.scriptWait.resolve();` or `const scriptWait = Hook.scriptWait.get() orelse return;`, then call `scriptWait(0)` in the loop, or resolve several at once with `Hook.load(.{ .scriptWait, .drawTexture })`.
+- `Hook.scriptRegister`, `Hook.scriptRegisterAdditionalThread` and `Hook.scriptUnregister` take an `HINSTANCE`, the handle `DllMain` receives, instead of an `HMODULE`.
 - `Hook.wait` is gone; use `Hook.scriptWait`.
 - `Hook.terminate()` is now `Hook.scriptWait.terminate()`.
 - `Hook.getGameVersionGTAV()` / `Hook.getGameVersionRDR2()` are now `Hook.getGameVersion.gtav()` / `Hook.getGameVersion.rdr2()`; `Hook.getGameVersion` itself is an export like the others (`Hook.getGameVersion.get()`).

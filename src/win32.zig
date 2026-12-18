@@ -14,6 +14,7 @@ pub const WCHAR = w.WCHAR;
 pub const LPVOID = w.LPVOID;
 pub const HANDLE = w.HANDLE;
 pub const HMODULE = w.HMODULE;
+pub const HINSTANCE = w.HINSTANCE;
 pub const FARPROC = w.FARPROC;
 
 pub const LPSTR = w.LPSTR;
