@@ -17,6 +17,7 @@
 
 const std = @import("std");
 
+const Invoker = @import("invoker.zig");
 const Types = @import("types.zig");
 const exports = @import("export.zig");
 const game_version = @import("game_version.zig");
@@ -53,6 +54,17 @@ pub fn load(
     return exports.load(@This(), names);
 }
 
+test load {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const sh = load(.{ .createTexture, .drawTexture, .scriptWait }) orelse return;
+    const logo = sh.createTexture("C:\\textures\\logo.png");
+    const aspect_ratio = Invoker.invoke(f32, 0xF1307EF624A80D87, .{false}) catch return; // GET_ASPECT_RATIO on GTA V
+    while (true) {
+        sh.drawTexture(logo, 0, 0, 100, 0.1, 0.1, 0.5, 0.5, 0.9, 0.1, 0.0, aspect_ratio, 1.0, 1.0, 1.0, 1.0);
+        sh.scriptWait(0);
+    }
+}
+
 // Texture
 
 /// Creates a texture.
@@ -71,6 +83,14 @@ pub const createTexture = Export(
     ) callconv(.c) c_int,
     null,
 );
+
+test createTexture {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const create = createTexture.get() orelse return;
+    const logo = create("C:\\textures\\logo.png");
+    const aspect_ratio = Invoker.invoke(f32, 0xF1307EF624A80D87, .{false}) catch return; // GET_ASPECT_RATIO on GTA V
+    if (drawTexture.get()) |draw| draw(logo, 0, 0, 100, 0.1, 0.1, 0.5, 0.5, 0.9, 0.1, 0.0, aspect_ratio, 1.0, 1.0, 1.0, 1.0);
+}
 
 /// Draws a texture on screen.\
 /// Can be called only in the same thread as natives.
@@ -120,6 +140,17 @@ pub const drawTexture = Export(
     null,
 );
 
+test drawTexture {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const sh = load(.{ .createTexture, .drawTexture }) orelse return;
+    const logo = sh.createTexture("C:\\textures\\logo.png");
+    // The screen aspect ratio corrects the texture size.
+    const aspect_ratio = Invoker.invoke(f32, 0xF1307EF624A80D87, .{false}) catch return; // GET_ASPECT_RATIO on GTA V
+    // Instance 0 at level 0 for 100 ms: a square 0.1 of the screen width on each side, its centre at (0.9, 0.1), not rotated, untinted.
+    // A real mod draws this every frame; the time only has to cover the gap to the next call.
+    sh.drawTexture(logo, 0, 0, 100, 0.1, 0.1, 0.5, 0.5, 0.9, 0.1, 0.0, aspect_ratio, 1.0, 1.0, 1.0, 1.0);
+}
+
 /// `IDXGISwapChain::Present` callback
 ///
 /// Called right before the actual Present method call, render test calls don't trigger callbacks
@@ -135,6 +166,17 @@ pub const PresentCallback = ?*const fn (
     swap_chain: ?*anyopaque,
 ) callconv(.c) void;
 
+test PresentCallback {
+    const Overlay = struct {
+        fn onPresent(swap_chain: ?*anyopaque) callconv(.c) void {
+            // Draw through the swap chain here; natives cannot be called.
+            _ = swap_chain;
+        }
+    };
+    // On DLL attach (DllMain, process attach).
+    if (presentCallbackRegister.get()) |register| register(Overlay.onPresent);
+}
+
 /// Register `IDXGISwapChain::Present` callback\
 /// Must be called on DLL attach
 ///
@@ -148,6 +190,14 @@ pub const presentCallbackRegister = Export(
     null,
 );
 
+test presentCallbackRegister {
+    const Overlay = struct {
+        fn onPresent(_: ?*anyopaque) callconv(.c) void {}
+    };
+    // On DLL attach (DllMain, process attach).
+    if (presentCallbackRegister.get()) |register| register(Overlay.onPresent);
+}
+
 /// Unregister `IDXGISwapChain::Present` callback\
 /// Must be called on DLL detach
 ///
@@ -160,6 +210,14 @@ pub const presentCallbackUnregister = Export(
     ) callconv(.c) void,
     null,
 );
+
+test presentCallbackUnregister {
+    const Overlay = struct {
+        fn onPresent(_: ?*anyopaque) callconv(.c) void {}
+    };
+    // On DLL detach, with the same handler passed to presentCallbackRegister.
+    if (presentCallbackUnregister.get()) |unregister| unregister(Overlay.onPresent);
+}
 
 // Keyboard
 
@@ -181,6 +239,28 @@ pub const KeyboardHandler = ?*const fn (
     isUpNow: win32.BOOL,
 ) callconv(.c) void;
 
+test KeyboardHandler {
+    const Keys = struct {
+        /// Set by the handler, read and cleared by the script.
+        var menu_toggled: std.atomic.Value(bool) = .init(false);
+
+        fn onKey(
+            key: win32.DWORD,
+            _: win32.WORD,
+            _: win32.BYTE,
+            _: win32.BOOL,
+            _: win32.BOOL,
+            was_down_before: win32.BOOL,
+            is_up_now: win32.BOOL,
+        ) callconv(.c) void {
+            // F5 (VK_F5) went down, not an auto-repeat while held.
+            if (key == 0x74 and !was_down_before.toBool() and !is_up_now.toBool()) menu_toggled.store(true, .release);
+        }
+    };
+    // On DLL attach (DllMain, process attach).
+    if (keyboardHandlerRegister.get()) |register| register(Keys.onKey);
+}
+
 /// Register keyboard handler\
 /// Must be called on DLL attach
 pub const keyboardHandlerRegister = Export(
@@ -192,6 +272,14 @@ pub const keyboardHandlerRegister = Export(
     null,
 );
 
+test keyboardHandlerRegister {
+    const Keys = struct {
+        fn onKey(_: win32.DWORD, _: win32.WORD, _: win32.BYTE, _: win32.BOOL, _: win32.BOOL, _: win32.BOOL, _: win32.BOOL) callconv(.c) void {}
+    };
+    // On DLL attach (DllMain, process attach).
+    if (keyboardHandlerRegister.get()) |register| register(Keys.onKey);
+}
+
 /// Unregister keyboard handler\
 /// Must be called on DLL detach
 pub const keyboardHandlerUnregister = Export(
@@ -202,6 +290,14 @@ pub const keyboardHandlerUnregister = Export(
     ) callconv(.c) void,
     null,
 );
+
+test keyboardHandlerUnregister {
+    const Keys = struct {
+        fn onKey(_: win32.DWORD, _: win32.WORD, _: win32.BYTE, _: win32.BOOL, _: win32.BOOL, _: win32.BOOL, _: win32.BOOL) callconv(.c) void {}
+    };
+    // On DLL detach, with the same handler passed to keyboardHandlerRegister.
+    if (keyboardHandlerUnregister.get()) |unregister| unregister(Keys.onKey);
+}
 
 // Scripts
 
@@ -223,9 +319,31 @@ pub const scriptWait = Export(
     },
 );
 
+test scriptWait {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const wait = scriptWait.get() orelse return;
+    wait(0); // hands control back to the game for a frame
+    wait(5000);
+    scriptWait.terminate() catch return;
+}
+
 /// Callback function type for the main script function.\
 /// This function is called when the script is started by ScriptHook.
 pub const ScriptMainCallback = ?*const fn () callconv(.c) void;
+
+test ScriptMainCallback {
+    const Script = struct {
+        fn main() callconv(.c) void {
+            const wait = scriptWait.get() orelse return;
+            while (true) {
+                // One frame of work: natives can be called here.
+                wait(0);
+            }
+        }
+    };
+    const callback: ScriptMainCallback = Script.main;
+    _ = callback;
+}
 
 /// Registers a script module with ScriptHook.\
 /// Should be called on DLL attach.
@@ -240,6 +358,19 @@ pub const scriptRegister = Export(
     null,
 );
 
+test scriptRegister {
+    const Script = struct {
+        fn main() callconv(.c) void {}
+
+        /// Called from `DllMain` on process attach, with the module handle `DllMain` gets.
+        fn attach(module: win32.HINSTANCE) void {
+            const register = scriptRegister.get() orelse return;
+            register(module, main);
+        }
+    };
+    _ = &Script.attach;
+}
+
 /// Registers a script module with ScriptHook.\
 /// Should be called after `scriptRegister()` if you want to register an additional thread.
 pub const scriptRegisterAdditionalThread = Export(
@@ -253,6 +384,21 @@ pub const scriptRegisterAdditionalThread = Export(
     null,
 );
 
+test scriptRegisterAdditionalThread {
+    const Script = struct {
+        fn main() callconv(.c) void {}
+        fn background() callconv(.c) void {}
+
+        /// Called from `DllMain` on process attach, with the module handle `DllMain` gets.
+        fn attach(module: win32.HINSTANCE) void {
+            const sh = load(.{ .scriptRegister, .scriptRegisterAdditionalThread }) orelse return;
+            sh.scriptRegister(module, main);
+            sh.scriptRegisterAdditionalThread(module, background);
+        }
+    };
+    _ = &Script.attach;
+}
+
 /// Unregisters a script module from ScriptHook.\
 /// Should be called on DLL detach.
 pub const scriptUnregister = Export(
@@ -264,6 +410,16 @@ pub const scriptUnregister = Export(
     null,
 );
 
+test scriptUnregister {
+    const Script = struct {
+        /// Called from `DllMain` on process detach, with the module handle `DllMain` gets.
+        fn detach(module: win32.HINSTANCE) void {
+            if (scriptUnregister.get()) |unregister| unregister(module);
+        }
+    };
+    _ = &Script.detach;
+}
+
 /// Initializes the stack for a new script function call.
 pub const nativeInit = Export(
     "?nativeInit@@YAX_K@Z",
@@ -273,6 +429,15 @@ pub const nativeInit = Export(
     ) callconv(.c) void,
     null,
 );
+
+test nativeInit {
+    // PLAYER_PED_ID() on GTA V without `Invoker`: init with the hash, push the arguments (none here), call.
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const sh = load(.{ .nativeInit, .nativeCall }) orelse return;
+    sh.nativeInit(0xD80958FC74E988A6);
+    const ped: Types.Ped = @bitCast(@as(u32, @truncate(sh.nativeCall().*)));
+    std.log.info("player ped {d}", .{ped});
+}
 
 /// Pushes a function argument on the script function stack.
 pub const nativePush64 = Export(
@@ -284,6 +449,16 @@ pub const nativePush64 = Export(
     null,
 );
 
+test nativePush64 {
+    // IS_MODEL_VALID(joaat("player_zero")) on GTA V without `Invoker`: one push per argument, in order.
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const sh = load(.{ .nativeInit, .nativePush64, .nativeCall }) orelse return;
+    sh.nativeInit(0xC0296A2EDF545E92);
+    sh.nativePush64(0x0D7114C9);
+    const valid = @as(u32, @truncate(sh.nativeCall().*)) != 0;
+    std.log.info("player_zero valid: {}", .{valid});
+}
+
 /// Executes the script function call.
 ///
 /// Returns a pointer to the return value of the call.
@@ -292,6 +467,15 @@ pub const nativeCall = Export(
     fn () callconv(.c) *u64,
     null,
 );
+
+test nativeCall {
+    // GET_GAME_TIMER() on GTA V without `Invoker`: a script INT is the low 32 bits of the first slot.
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const sh = load(.{ .nativeInit, .nativeCall }) orelse return;
+    sh.nativeInit(0x9CD27B0045628463);
+    const now: c_int = @bitCast(@as(u32, @truncate(sh.nativeCall().*)));
+    std.log.info("game timer {d} ms", .{now});
+}
 
 /// Returns pointer to a global variable.\
 /// IDs may differ between game versions.
@@ -303,6 +487,15 @@ pub const getGlobalPtr = Export(
     ) callconv(.c) ?*u64,
     null,
 );
+
+test getGlobalPtr {
+    // Global IDs differ between game versions: read a global only on a build it was checked on.
+    const info = getGameVersionInfo.orResource() catch return;
+    if (info.build != 3889) return;
+    const getGlobal = getGlobalPtr.get() orelse return;
+    const global = getGlobal(262145) orelse return;
+    std.log.info("global 262145 = {d}", .{global.*});
+}
 
 // World
 
@@ -322,6 +515,14 @@ pub const worldGetAllVehicles = Export(
     null,
 );
 
+test worldGetAllVehicles {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const getAll = worldGetAllVehicles.get() orelse return;
+    var vehicles: [1024]Types.Vehicle = undefined;
+    const count = getAll(&vehicles, vehicles.len);
+    for (vehicles[0..@intCast(count)]) |vehicle| std.log.info("vehicle {d}", .{vehicle});
+}
+
 /// Get peds from internal pools
 ///
 /// Can be called only in the same thread as natives
@@ -337,6 +538,14 @@ pub const worldGetAllPeds = Export(
     ) callconv(.c) c_int,
     null,
 );
+
+test worldGetAllPeds {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const getAll = worldGetAllPeds.get() orelse return;
+    var peds: [1024]Types.Ped = undefined;
+    const count = getAll(&peds, peds.len);
+    for (peds[0..@intCast(count)]) |ped| std.log.info("ped {d}", .{ped});
+}
 
 /// Get objects from internal pools
 ///
@@ -354,6 +563,14 @@ pub const worldGetAllObjects = Export(
     null,
 );
 
+test worldGetAllObjects {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const getAll = worldGetAllObjects.get() orelse return;
+    var objects: [1024]Types.Object = undefined;
+    const count = getAll(&objects, objects.len);
+    for (objects[0..@intCast(count)]) |object| std.log.info("object {d}", .{object});
+}
+
 /// Get pickups from internal pools
 ///
 /// Can be called only in the same thread as natives
@@ -370,6 +587,14 @@ pub const worldGetAllPickups = Export(
     null,
 );
 
+test worldGetAllPickups {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const getAll = worldGetAllPickups.get() orelse return;
+    var pickups: [1024]Types.Pickup = undefined;
+    const count = getAll(&pickups, pickups.len);
+    for (pickups[0..@intCast(count)]) |pickup| std.log.info("pickup {d}", .{pickup});
+}
+
 // Misc
 
 /// Returns a pointer to the base address of the script handle's object.
@@ -383,6 +608,14 @@ pub const getScriptHandleBaseAddress = Export(
     ) callconv(.c) [*c]win32.BYTE,
     null,
 );
+
+test getScriptHandleBaseAddress {
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const sh = load(.{ .worldGetAllPeds, .getScriptHandleBaseAddress }) orelse return;
+    var peds: [1024]Types.Ped = undefined;
+    const count = sh.worldGetAllPeds(&peds, peds.len);
+    for (peds[0..@intCast(count)]) |ped| std.log.info("ped {d} at {*}", .{ ped, sh.getScriptHandleBaseAddress(ped) });
+}
 
 /// Gets the game version enumeration value as specified by ScriptHookV/ScriptHookRDR2.
 /// Deprecated on GTA V: ScriptHookV keeps it only for compatibility with existing code.
@@ -420,6 +653,15 @@ pub const getGameVersion = Export(
         }
     },
 );
+
+test getGameVersion {
+    // A ScriptHook newer than this library reports versions without a name here, and `@tagName` on those is illegal.
+    if (getGameVersion.gtav()) |version| {
+        std.log.info("GTA V {?s}", .{std.enums.tagName(GameVersionGTAV, version)});
+    } else |_| if (getGameVersion.rdr2()) |version| {
+        std.log.info("RDR2 {?s}", .{std.enums.tagName(GameVersionRDR2, version)});
+    } else |_| {}
+}
 
 pub const GameVersionGTAV = @import("gta5/version.zig").GameVersion;
 pub const GameVersionRDR2 = @import("rdr2/version.zig").GameVersion;
@@ -484,6 +726,13 @@ pub const getGameVersionInfo = Export(
     },
 );
 
+test getGameVersionInfo {
+    if (getGameVersionInfo.get()) |versionInfo| std.log.info("game {f}", .{versionInfo()});
+    // Also on older ScriptHookV builds and on RDR2:
+    const info = getGameVersionInfo.orResource() catch return;
+    std.log.info("game {f}", .{info});
+}
+
 test "helpers propagate the game detection error" {
     try std.testing.expectError(Error.UnsupportedGame, scriptWait.terminate());
     try std.testing.expectError(Error.UnsupportedGame, getGameVersion.gtav());
@@ -510,6 +759,12 @@ pub const nativeCanExecuteInThisContext = Export(
     null,
 );
 
+test nativeCanExecuteInThisContext {
+    if (nativeCanExecuteInThisContext.get()) |canExecute| {
+        std.log.info("natives can be called here: {}", .{canExecute()});
+    }
+}
+
 /// Returns whether scripts were launched by a reload.
 ///
 /// True after a dev-mode (ScriptHookV.dev) Ctrl+R reload.
@@ -521,6 +776,12 @@ pub const scriptsAreLaunchedUsingReloading = Export(
     fn () callconv(.c) bool,
     null,
 );
+
+test scriptsAreLaunchedUsingReloading {
+    if (scriptsAreLaunchedUsingReloading.get()) |reloading| {
+        if (!reloading()) std.log.info("first load, not a dev-mode reload", .{});
+    }
+}
 
 /// MSVC x64 name of a `__cdecl` free function, as the export table spells it.
 /// Covers only the types the exports use, without back-references: no export repeats a multi-character parameter type.

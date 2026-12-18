@@ -5,6 +5,7 @@
 const std = @import("std");
 
 const ScriptHook = @import("ScriptHook.zig");
+const Types = @import("types.zig");
 
 /// Errors that can occur during native function invocation.
 pub const Error = ScriptHook.Error;
@@ -43,6 +44,13 @@ pub inline fn invoke(
     return decodeReturn(R, nativeCall());
 }
 
+test invoke {
+    // Natives can be called only on a script thread, e.g. in the function passed to `scriptRegister`.
+    const ped = invoke(Types.Ped, 0xD80958FC74E988A6, .{}) catch return; // PLAYER_PED_ID on GTA V
+    const exists = invoke(bool, 0x7239B21A38F536BA, .{ped}) catch return; // DOES_ENTITY_EXIST on GTA V
+    std.log.info("player ped {d} exists: {}", .{ ped, exists });
+}
+
 test "invoke accepts untyped literals" {
     // Analysis only: @TypeOf instantiates the call without running it.
     _ = @TypeOf(invoke(void, 0, .{ 1, 2.5, 0xDEADBEEF, true }));
@@ -59,6 +67,17 @@ pub inline fn push(
 ) Error!void {
     const nativePush64 = try ScriptHook.nativePush64.resolve();
     nativePush64(encodeArg(T, val));
+}
+
+test push {
+    // DOES_ENTITY_EXIST(ped) on GTA V by hand: init, push each argument, call, as `invoke` does.
+    // On a script thread, e.g. in the function passed to `scriptRegister`.
+    const sh = ScriptHook.load(.{ .nativeInit, .nativeCall }) orelse return;
+    const ped = invoke(Types.Ped, 0xD80958FC74E988A6, .{}) catch return; // PLAYER_PED_ID
+    sh.nativeInit(0x7239B21A38F536BA);
+    push(Types.Ped, ped) catch return;
+    const exists = @as(u32, @truncate(sh.nativeCall().*)) != 0;
+    std.log.info("player ped exists: {}", .{exists});
 }
 
 test "invoke and push propagate the game detection error" {
