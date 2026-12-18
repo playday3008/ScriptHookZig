@@ -158,8 +158,7 @@ test "Fn is the pointer to the C signature" {
     try std.testing.expectEqual(?Fake.add.Fn, @typeInfo(@TypeOf(Fake.add.get)).@"fn".return_type.?);
 }
 
-/// Zig has no declaration merge, so the pub declarations of `B` and `Ext` become
-/// comptime fields of one struct, read like declarations: `x.Fn`, `x.get()`.
+/// Zig has no declaration merge, so the pub declarations of `B` and `Ext` become comptime fields of one struct, read like declarations: `x.Fn`, `x.get()`.
 fn Merged(
     /// The part every export shares, from `Base`.
     comptime B: type,

@@ -24,8 +24,7 @@ var detected_game: std.atomic.Value(enum(u8) {
 }) = .init(.unknown);
 
 /// Detects the running game from the host executable name.
-/// The result is cached, including `error.UnsupportedGame`; only errors reading the
-/// executable path (out of memory, module path errors) are retried on the next call.
+/// The result is cached, including `error.UnsupportedGame`; only errors reading the executable path (out of memory, module path errors) are retried on the next call.
 pub fn currentGame() Error!Game {
     switch (detected_game.load(.acquire)) {
         .unknown => {},
@@ -66,9 +65,8 @@ test "currentGame remembers that the game is not recognised" {
 var script_hook_module: std.atomic.Value(?*anyopaque) = .init(null);
 
 /// Returns the ScriptHook DLL handle, loading the DLL only if it is not already mapped.
-/// `scriptRegister()` is called from `DllMain`, where `LoadLibraryW` must be avoided,
-/// so the already-loaded module is looked up first. The handle and `error.DllLoadFailed`
-/// are cached; errors of `currentGame()` are cached or retried as described there.
+/// `scriptRegister()` is called from `DllMain`, where `LoadLibraryW` must be avoided, so the already-loaded module is looked up first.
+/// The handle and `error.DllLoadFailed` are cached; errors of `currentGame()` are cached or retried as described there.
 pub fn scriptHookModule() Error!win32.HMODULE {
     const Lookup = struct {
         fn find(_: @This()) Error!?win32.HMODULE {
@@ -102,8 +100,8 @@ fn libraryName(game: Game) [*:0]const u16 {
     };
 }
 
-/// Stored in a cache slot to remember that the lookup found nothing. Its address lies in
-/// this module's own data, so no export or module handle of another DLL can equal it.
+/// Stored in a cache slot to remember that the lookup found nothing.
+/// Its address lies in this module's own data, so no export or module handle of another DLL can equal it.
 var not_found_marker: u8 = 0;
 
 /// Returns the pointer cached in `slot`, or calls `lookup.find()` and caches its outcome.
@@ -173,8 +171,8 @@ fn symbolCache(
     comptime name: [:0]const u8,
 ) *std.atomic.Value(?*anyopaque) {
     const S = struct {
-        // Referencing `name` makes each instantiation a distinct type. Without it,
-        // every symbol would share one `slot`.
+        // Referencing `name` makes each instantiation a distinct type.
+        // Without it, every symbol would share one `slot`.
         const symbol = name;
         var slot: std.atomic.Value(?*anyopaque) = .init(null);
     };

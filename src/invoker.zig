@@ -12,8 +12,7 @@ pub const Error = ScriptHook.Error;
 
 /// Invokes a native function with the given hash and arguments.
 ///
-/// Returns the result of the native function, or an error if the
-/// ScriptHook DLL could not be loaded or a function could not be resolved.
+/// Returns the result of the native function, or an error if the ScriptHook DLL could not be loaded or a function could not be resolved.
 ///
 /// Arguments are pushed with `push`, so untyped integer literals become `c_int` (or `u32` if they do not fit) and untyped float literals become `f32`.
 pub inline fn invoke(
@@ -87,9 +86,7 @@ test "invoke and push propagate the game detection error" {
 
 /// Encodes a native argument into a 64-bit slot.
 ///
-/// Untyped literals have no runtime size, so they are given a concrete type
-/// first: `comptime_int` becomes `c_int` (script INT) if it fits, else `u32`
-/// (hashes such as 0xDEADBEEF), and `comptime_float` becomes `f32` (script FLOAT).
+/// Untyped literals have no runtime size, so they are given a concrete type first: `comptime_int` becomes `c_int` (script INT) if it fits, else `u32` (hashes such as 0xDEADBEEF), and `comptime_float` becomes `f32` (script FLOAT).
 /// Any other value is written into the low bytes of a zeroed slot.
 fn encodeArg(
     comptime T: type,
@@ -133,10 +130,8 @@ test "encodeArg literals" {
 
 /// Reads a native return value from the return buffer.
 ///
-/// A script BOOL is a 32-bit int in a 64-bit slot, and the upper half is not
-/// guaranteed to be zero, so `bool` is decoded from the low 32 bits as `c_int`.
-/// Other types are read in place, which lets multi-slot results such as
-/// `Vector3` span consecutive slots.
+/// A script BOOL is a 32-bit int in a 64-bit slot, and the upper half is not guaranteed to be zero, so `bool` is decoded from the low 32 bits as `c_int`.
+/// Other types are read in place, which lets multi-slot results such as `Vector3` span consecutive slots.
 fn decodeReturn(
     /// Return type of the native.
     comptime R: type,

@@ -13,8 +13,7 @@ const PathError = error{
     PathTooLong,
 };
 
-/// Largest buffer, in UTF-16 code units, that `fillPathBuffer` tries:
-/// MAX_PATH * 2^7 = 33,280, above the 32,767-character Windows path limit.
+/// Largest buffer, in UTF-16 code units, that `fillPathBuffer` tries: MAX_PATH * 2^7 = 33,280, above the 32,767-character Windows path limit.
 const MAX_PATH_BUFFER_LEN = win32.MAX_PATH << 7;
 
 pub fn getModulePathZ(
@@ -81,8 +80,7 @@ fn getLongPathNameW(
     }.fill);
 }
 
-/// Calls `fill` with a buffer of MAX_PATH code units, doubling it up to
-/// `MAX_PATH_BUFFER_LEN` until the result fits, and returns the result.
+/// Calls `fill` with a buffer of MAX_PATH code units, doubling it up to `MAX_PATH_BUFFER_LEN` until the result fits, and returns the result.
 fn fillPathBuffer(
     allocator: std.mem.Allocator,
     context: anytype,
