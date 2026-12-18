@@ -111,6 +111,34 @@ pub fn build(b: *std.Build) void {
     const self_check_step = b.step("self-check", "Build the self-check example as zig-out/bin/ShzSelfCheck.asi");
     self_check_step.dependOn(&install_self_check.step);
 
+    // Loads the self-check ASI on a thread with a small stack, as a game's ASI loader would, and checks its log.
+    // The load test is built once under each executable name the library recognises, so the ASI takes the in-game path of each game.
+    // The ASI is passed by its path in the build cache, so the log lands there, not in zig-out.
+    // All runs share that log, so each run waits for the previous one.
+    // The load test imports the ASI's module only for the log's name and first line.
+    // Its own root file supplies `std_options` and the entry point, and only the declarations it uses are compiled, so none of the ASI's code ends up in it.
+    const load_test_step = b.step("self-check-load-test", "Load the self-check ASI on a small stack and check its log (needs -fwine off Windows)");
+    const load_test_mod = b.createModule(.{
+        .root_source_file = b.path("examples/load_test.zig"),
+        .target = target,
+        .optimize = optimize,
+        .imports = &.{
+            .{ .name = "self_check", .module = self_check.root_module },
+        },
+    });
+    var previous_load_test: ?*std.Build.Step = null;
+    for ([_][]const u8{ "GTA5", "GTA5_Enhanced", "RDR2" }) |exe_name| {
+        const load_test = b.addExecutable(.{
+            .name = exe_name,
+            .root_module = load_test_mod,
+        });
+        const run_load_test = b.addRunArtifact(load_test);
+        run_load_test.addArtifactArg(self_check);
+        if (previous_load_test) |previous| run_load_test.step.dependOn(previous);
+        previous_load_test = &run_load_test.step;
+        load_test_step.dependOn(&run_load_test.step);
+    }
+
     // Just like flags, top level steps are also listed in the `--help` menu.
     //
     // The Zig build system is entirely implemented in userland, which means

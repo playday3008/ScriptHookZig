@@ -70,7 +70,10 @@ pub fn DllMain(instance: windows.HINSTANCE, reason: windows.DWORD, reserved: ?wi
     return .TRUE;
 }
 
-/// `ShzCheck.log` next to the ASI, appended to and flushed line by line, so a crash still leaves everything logged before it.
+/// `ShzCheck.log` next to the ASI, written with one `WriteFile` per line and nothing buffered, so a crash still leaves everything logged before it.
+///
+/// Plain kernel32 calls and small buffers, not `std.Io`: `DllMain` runs on the game's loader thread with little stack left.
+/// In a Debug build the path handling of `std.Io` puts hundreds of KB on the stack, enough to make the ASI fail to load.
 ///
 /// No lock: `DllMain` writes its attach lines before `scriptRegister` lets `scriptMain` run, and its detach line after `scriptUnregister`, so the two never write at the same time.
 /// A lock could also hang the game on exit: Windows kills the script thread, possibly while it holds the lock, before calling `DllMain` with process detach.
@@ -81,14 +84,36 @@ const log_file = struct {
         nSize: windows.DWORD,
     ) callconv(.winapi) windows.DWORD;
 
-    /// A DLL has no `main`, so nothing hands it an `std.Io`.
-    /// This instance needs no setup and is enough for plain file writes.
-    const io = std.Io.Threaded.global_single_threaded.io();
+    extern "kernel32" fn CreateFileW(
+        lpFileName: windows.LPCWSTR,
+        dwDesiredAccess: windows.ACCESS_MASK,
+        dwShareMode: windows.FILE.SHARE,
+        lpSecurityAttributes: ?*windows.SECURITY_ATTRIBUTES,
+        dwCreationDisposition: windows.DWORD,
+        dwFlagsAndAttributes: windows.FILE.ATTRIBUTE,
+        hTemplateFile: ?windows.HANDLE,
+    ) callconv(.winapi) windows.HANDLE;
 
+    extern "kernel32" fn WriteFile(
+        hFile: windows.HANDLE,
+        lpBuffer: windows.LPCVOID,
+        nNumberOfBytesToWrite: windows.DWORD,
+        lpNumberOfBytesWritten: *windows.DWORD,
+        lpOverlapped: ?*anyopaque,
+    ) callconv(.winapi) windows.BOOL;
+
+    extern "kernel32" fn CloseHandle(
+        hObject: windows.HANDLE,
+    ) callconv(.winapi) windows.BOOL;
+
+    const file_name = std.unicode.utf8ToUtf16LeStringLiteral(log_name);
+
+    /// `CreateFileW` disposition: open the file, or create it if it does not exist.
+    const OPEN_ALWAYS = 4;
+
+    /// Static, not on the stack, for the reason above.
     var path_w: [windows.PATH_MAX_WIDE]windows.WCHAR = undefined;
-    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
-    var buffer: [512]u8 = undefined;
-    var writer: ?std.Io.File.Writer = null;
+    var file: ?windows.HANDLE = null;
 
     /// Opens the log next to the ASI, not in the working directory, which is the game's and may differ from where the ASI lives.
     /// Logging stays off if this fails.
@@ -103,42 +128,51 @@ const log_file = struct {
         const len = GetModuleFileNameW(module, @ptrCast(&path_w), path_w.len);
         if (len == 0 or len >= path_w.len) return;
 
-        // std.Io takes paths as WTF-8 on Windows.
-        const module_path = path[0..std.unicode.wtf16LeToWtf8(&path, path_w[0..len])];
-        const dir_path = std.fs.path.dirname(module_path) orelse return;
+        // Replace the ASI's file name with the log's, keeping the separator.
+        const dir_len = 1 + (std.mem.lastIndexOfAny(windows.WCHAR, path_w[0..len], &.{ '\\', '/' }) orelse return);
+        const path_len = dir_len + file_name.len;
+        if (path_len >= path_w.len) return;
+        @memcpy(path_w[dir_len..path_len], file_name);
+        path_w[path_len] = 0;
 
-        const dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return;
-        defer dir.close(io);
-        const file = dir.createFile(io, log_name, .{ .truncate = false }) catch return;
-        // std.Io has no append mode; start writing at the current end instead.
-        const end = file.length(io) catch {
-            file.close(io);
-            return;
-        };
-        writer = file.writer(io, &buffer);
-        writer.?.seekTo(end) catch {
-            close();
-            return;
-        };
+        // With `FILE_APPEND_DATA` alone, every write goes to the current end of the file.
+        const handle = CreateFileW(
+            path_w[0..path_len :0],
+            .{ .SPECIFIC = .{ .FILE = .{ .APPEND_DATA = true } } },
+            .{ .READ = true },
+            null,
+            OPEN_ALWAYS,
+            .{ .NORMAL = true },
+            null,
+        );
+        if (handle == windows.INVALID_HANDLE_VALUE) return;
+        file = handle;
     }
 
-    fn close() void {
-        if (writer) |w| w.file.close(io);
-        writer = null;
-    }
-
-    /// `std.Options.logFn`: writes `level(scope): message` like `std.log.defaultLog`, without its colors, and flushes.
+    /// `std.Options.logFn`: writes `level(scope): message` like `std.log.defaultLog`, without its colors.
     /// The `(scope)` part is left out for the default scope.
+    /// A line longer than the buffer is cut short and still ends with a newline.
     fn logFn(
         comptime level: std.log.Level,
         comptime scope: @EnumLiteral(),
         comptime format: []const u8,
         args: anytype,
     ) void {
-        const w = if (writer) |*w| &w.interface else return;
+        const handle = file orelse return;
         const prefix = comptime level.asText() ++ (if (scope == .default) "" else "(" ++ @tagName(scope) ++ ")") ++ ": ";
-        w.print(prefix ++ format ++ "\n", args) catch return;
-        w.flush() catch {};
+        var buffer: [512]u8 = undefined;
+        const text = std.fmt.bufPrint(&buffer, prefix ++ format ++ "\n", args) catch blk: {
+            // `bufPrint` fills the whole buffer before it reports that the rest does not fit.
+            buffer[buffer.len - 1] = '\n';
+            break :blk &buffer;
+        };
+        var written: windows.DWORD = undefined;
+        _ = WriteFile(handle, text.ptr, @intCast(text.len), &written, null);
+    }
+
+    fn close() void {
+        if (file) |handle| _ = CloseHandle(handle);
+        file = null;
     }
 };
 

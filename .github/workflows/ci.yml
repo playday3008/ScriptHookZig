@@ -45,3 +45,7 @@ jobs:
       - name: Build self-check example
         run: |
           zig build self-check
+
+      - name: Load self-check example on a small stack
+        run: |
+          zig build self-check-load-test
