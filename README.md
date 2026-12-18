@@ -34,6 +34,8 @@ info: scriptMain: checks done, idling
 
 Each load starts with a `===` header, so a dev-mode reload (Ctrl+R) adds a new run below the previous one. If the script cannot be registered, no checks run: the header is followed by one `error` line naming the export and the error, e.g. `error: scriptRegister: DllLoadFailed` when ScriptHookV.dll is missing. The script logs through `std.log`, so every line reads like the output of `std.log.defaultLog`, `level(scope): message`, and each message starts with what it is about: `error` is a failure, `info(check)` is a check that passed, `info` reports a value to compare yourself (e.g. the version against the game executable's "File version"), and `warning` means the ScriptHook build lacks an optional export. Both games run the same checks; the detected game only selects which native hashes the script calls.
 
+`DllMain` runs on the game's loader thread with little stack left (GTA5.exe and RDR2.exe both reserve 1 MB in total), so large stack buffers there, such as the path handling of `std.Io` in a Debug build, make the ASI fail to load. The example writes its log with plain kernel32 calls for that reason, and `zig build self-check-load-test` (with `-fwine` off Windows) checks that it loads on a 256 KB stack in an executable named like each supported game's.
+
 ## Requirements
 
 - Zig 0.16.0
