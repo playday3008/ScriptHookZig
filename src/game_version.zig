@@ -35,7 +35,7 @@ pub fn readModuleVersion(
     /// Module to read; `null` is the process executable.
     module: ?win32.HMODULE,
 ) ?GameVersionInfo {
-    const info = win32.FindResourceW(module, win32.makeIntResourceW(win32.VS_VERSION_INFO), win32.RT_VERSION) orelse return null;
+    const info = win32.FindResourceW(module, .version_info, .version) orelse return null;
     const size = win32.SizeofResource(module, info);
     const data = win32.LockResource(win32.LoadResource(module, info) orelse return null) orelse return null;
     const bytes: [*]const u8 = @ptrCast(data);
