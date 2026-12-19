@@ -59,7 +59,7 @@ Each load starts with a `===` header, so a dev-mode reload (Ctrl+R) adds a new r
 This adds the module to your `build.zig.zon`:
 
 ```sh
-zig fetch --save git+https://github.com/playday3008/ScriptHookZig#v0.2.0
+zig fetch --save git+https://github.com/playday3008/ScriptHookZig#v0.2.1
 ```
 
 ### Setup in your Zig project
